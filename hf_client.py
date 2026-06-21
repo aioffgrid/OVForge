@@ -190,6 +190,14 @@ class HFClient:
         if path:
             self._set_meta("cache_scan_dir", path)
 
+    def get_output_base_dir(self) -> str:
+        """Cartella radice per download e conversioni."""
+        return self._get_meta("output_base_dir") or str(Path.home())
+
+    def set_output_base_dir(self, path: str):
+        if path:
+            self._set_meta("output_base_dir", path)
+
     # ── Refresh catalogo OpenVINO org ─────────────────────────────────────────
     def refresh_openvino_catalog(self, force: bool = False,
                                   progress_cb=None) -> int:

@@ -323,8 +323,9 @@ class MainWindow(QMainWindow):
         self._detail_panel.size_resolve_requested.connect(self._on_resolve_size)
         self._job_panel.test_requested.connect(self._on_test_requested)
 
-        # propaga token HF al detail panel subito
+        # propaga token HF e cartella base al detail panel subito
         self._detail_panel.set_hf_token(self._client.get_hf_token())
+        self._detail_panel.set_base_dir(self._client.get_output_base_dir())
 
     # ── Refresh catalogo ──────────────────────────────────────────────────────
     def _do_refresh_catalog(self, force: bool = False):
@@ -495,20 +496,25 @@ class MainWindow(QMainWindow):
 
     # ── Download / Conversione ────────────────────────────────────────────────
     def _on_download_requested(self, repo_id: str, output_dir: str):
-        from conversion_engine import run_download
         token = self._client.get_hf_token()
         self._job_panel.add_download_job(repo_id, Path(output_dir), token)
+        # persisti la cartella base (parent di output_dir)
+        base = str(Path(output_dir).parent)
+        self._client.set_output_base_dir(base)
 
     def _on_conversion_requested(self, repo_id: str, cli_args: list, output_dir: str):
-        from conversion_engine import ConversionJob
         import uuid
+        from conversion_engine import ConversionJob
         job = ConversionJob(
-            job_id          = str(uuid.uuid4())[:8],
-            repo_id         = repo_id,
-            output_dir      = Path(output_dir),
-            cli_args        = cli_args,
+            job_id     = str(uuid.uuid4())[:8],
+            repo_id    = repo_id,
+            output_dir = Path(output_dir),
+            cli_args   = cli_args,
         )
         self._job_panel.add_conversion_job(job)
+        # persisti la cartella base (parent di output_dir)
+        base = str(Path(output_dir).parent)
+        self._client.set_output_base_dir(base)
 
     def _on_test_requested(self, output_dir: str, repo_id: str):
         from inference_tester import InferenceTestDialog

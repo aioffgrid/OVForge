@@ -1,8 +1,14 @@
 """
 Detail Panel — pannello destro.
 Mostra info modello selezionato + controlli per download/conversione.
+
+Gestione cartella output:
+  L'utente sceglie una cartella BASE. OVForge genera automaticamente
+  una sottocartella con nome derivato da model_name + preset.
+  Il path finale viene mostrato in tempo reale prima di avviare.
 """
 
+import re
 from pathlib import Path
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -19,6 +25,38 @@ from readme_viewer import ReadmeViewer
 from inference_tester import InferenceTestDialog
 
 
+# ── Generazione nome sottocartella ────────────────────────────────────────────
+_SAFE_RE = re.compile(r'[^\w\-.]')
+
+def _safe_name(s: str) -> str:
+    """Converte una stringa in nome cartella safe (no slash, no spazi)."""
+    return _SAFE_RE.sub("_", s).strip("_")
+
+def make_download_subdir(base_dir: str, model_name: str) -> str:
+    """
+    Sottocartella per un modello IR già convertito.
+    Es.: /modelli  +  Qwen2.5-7B-Instruct-int4-ov
+      →  /modelli/Qwen2.5-7B-Instruct-int4-ov
+    """
+    return str(Path(base_dir) / _safe_name(model_name))
+
+def make_conversion_subdir(base_dir: str, model_name: str,
+                            weight_format: str) -> str:
+    """
+    Sottocartella per un modello da convertire.
+    Es.: /modelli  +  Qwen2.5-7B-Instruct  +  int4
+      →  /modelli/Qwen2.5-7B-Instruct-int4-ov
+    """
+    name = _safe_name(model_name)
+    # evita doppio suffisso se il nome contiene già int4/int8/fp16
+    fmt_lower = weight_format.lower()
+    if fmt_lower not in name.lower():
+        name = f"{name}-{fmt_lower}"
+    if not name.lower().endswith("-ov"):
+        name = f"{name}-ov"
+    return str(Path(base_dir) / name)
+
+
 class DetailPanel(QWidget):
     download_requested   = pyqtSignal(str, str)        # repo_id, output_dir
     conversion_requested = pyqtSignal(str, list, str)  # repo_id, cli_args, output_dir
@@ -29,6 +67,7 @@ class DetailPanel(QWidget):
         self._resolver = resolver
         self._current_entry: ModelEntry | None = None
         self._current_profile: ConversionProfile | None = None
+        self._base_dir: str = str(Path.home())   # impostato da main_window al boot
 
         self.setMinimumWidth(340)
         self.setMaximumWidth(480)
@@ -49,6 +88,11 @@ class DetailPanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(scroll)
+
+    def set_base_dir(self, path: str):
+        """Imposta la cartella base output (persistita da main_window)."""
+        if path:
+            self._base_dir = path
 
     # ── Stato vuoto ───────────────────────────────────────────────────────────
     def _build_empty_state(self):
@@ -201,16 +245,37 @@ class DetailPanel(QWidget):
         grp = QGroupBox("DOWNLOAD")
         vl  = QVBoxLayout(grp)
 
-        vl.addWidget(self._dir_label())
-        self._dl_dir_edit, btn_browse = self._dir_row()
-        vl.addLayout(self._dir_layout(self._dl_dir_edit, btn_browse))
+        # cartella BASE — sottocartella generata automaticamente
+        vl.addWidget(self._section_lbl("CARTELLA BASE"))
+        base_row = QHBoxLayout()
+        self._dl_base_edit = QLineEdit()
+        self._dl_base_edit.setText(self._base_dir)
+        self._dl_base_edit.setPlaceholderText("/scegli/cartella/base")
+        self._dl_base_edit.textChanged.connect(self._update_dl_preview)
+        btn_browse = QPushButton("…")
+        btn_browse.setFixedWidth(28)
+        btn_browse.clicked.connect(lambda: self._browse_base(self._dl_base_edit))
+        base_row.addWidget(self._dl_base_edit)
+        base_row.addWidget(btn_browse)
+        vl.addLayout(base_row)
+
+        # preview path finale (read-only, aggiornato in tempo reale)
+        vl.addWidget(self._section_lbl("CARTELLA DESTINAZIONE"))
+        self._dl_dest_lbl = QLabel()
+        self._dl_dest_lbl.setWordWrap(True)
+        self._dl_dest_lbl.setStyleSheet(
+            "color: #5FB3FF; font-size: 9px; "
+            "background: #080808; border: 1px solid #1A1A1A; "
+            "padding: 4px 6px;"
+        )
+        vl.addWidget(self._dl_dest_lbl)
+        self._update_dl_preview()   # popola subito
 
         btn_dl = QPushButton(f"⬇  Scarica  {e.model_name}")
         btn_dl.setObjectName("btn_primary")
         btn_dl.clicked.connect(self._do_download)
         vl.addWidget(btn_dl)
 
-        # bottone test inferenza — attivo solo se cartella specificata
         self._btn_test = QPushButton("⚡  Test Inferenza")
         self._btn_test.setStyleSheet(
             "background: #0A1A0A; border: 1px solid #1A3A1A; "
@@ -226,6 +291,19 @@ class DetailPanel(QWidget):
         vl.addWidget(lbl_hf)
 
         self._vl.addWidget(grp)
+
+    def _update_dl_preview(self):
+        if not hasattr(self, "_dl_base_edit") or not self._current_entry:
+            return
+        base = self._dl_base_edit.text().strip() or self._base_dir
+        dest = make_download_subdir(base, self._current_entry.model_name)
+        self._dl_dest_lbl.setText(dest)
+
+    def _get_dl_dest(self) -> str:
+        if not hasattr(self, "_dl_base_edit") or not self._current_entry:
+            return ""
+        base = self._dl_base_edit.text().strip() or self._base_dir
+        return make_download_subdir(base, self._current_entry.model_name)
 
     # ── Sezione conversione (modelli raw) ─────────────────────────────────────
     def _build_conversion_section(self, e: ModelEntry, p: ConversionProfile):
@@ -264,26 +342,33 @@ class DetailPanel(QWidget):
         self._flag_panel = FlagPanel()
         self._flag_panel.flags_changed.connect(self._update_cli_preview)
         vl.addWidget(self._flag_panel)
-        # pre-popola con i flag del preset di default
         self._sync_flags_from_preset()
 
-        # preview CLI
+        # cartella BASE
+        vl.addWidget(self._section_lbl("CARTELLA BASE OUTPUT"))
+        cv_base_row = QHBoxLayout()
+        self._cv_base_edit = QLineEdit()
+        self._cv_base_edit.setText(self._base_dir)
+        self._cv_base_edit.setPlaceholderText("/scegli/cartella/base")
+        self._cv_base_edit.textChanged.connect(self._update_cli_preview)
+        btn_browse_cv = QPushButton("…")
+        btn_browse_cv.setFixedWidth(28)
+        btn_browse_cv.clicked.connect(lambda: self._browse_base(self._cv_base_edit))
+        cv_base_row.addWidget(self._cv_base_edit)
+        cv_base_row.addWidget(btn_browse_cv)
+        vl.addLayout(cv_base_row)
+
+        # preview CLI (include path finale generato)
         vl.addWidget(self._section_lbl("COMANDO GENERATO"))
         self._cli_preview = QTextEdit()
         self._cli_preview.setReadOnly(True)
-        self._cli_preview.setFixedHeight(72)
+        self._cli_preview.setFixedHeight(80)
         self._cli_preview.setStyleSheet(
             "background: #080808; color: #5FB3FF; font-size: 10px; "
             "border: 1px solid #1A1A1A; padding: 4px;"
         )
         vl.addWidget(self._cli_preview)
 
-        # output dir
-        vl.addWidget(self._section_lbl("CARTELLA OUTPUT"))
-        self._cv_dir_edit, btn_browse = self._dir_row()
-        vl.addLayout(self._dir_layout(self._cv_dir_edit, btn_browse))
-
-        # azione
         btn_cv = QPushButton("▶  Avvia Conversione")
         btn_cv.setObjectName("btn_primary")
         btn_cv.clicked.connect(self._do_conversion)
@@ -317,11 +402,16 @@ class DetailPanel(QWidget):
             return
         p = self._current_profile
         preset_name = self._combo_preset.currentData()
-        out_path = self._cv_dir_edit.text() if hasattr(self, "_cv_dir_edit") else "/output"
-        text_only = self._chk_text_only is not None and self._chk_text_only.isChecked()
+        text_only   = self._chk_text_only is not None and self._chk_text_only.isChecked()
 
         try:
-            preset = p.get_preset(preset_name)
+            preset  = p.get_preset(preset_name)
+            base    = self._cv_base_edit.text().strip() if hasattr(self, "_cv_base_edit") else self._base_dir
+            out_path = make_conversion_subdir(
+                base or self._base_dir,
+                self._current_entry.model_name,
+                preset.weight_format,
+            )
             task = "text-generation-with-past" if text_only else p.task
             args = [
                 "optimum-cli", "export", "openvino",
@@ -339,6 +429,19 @@ class DetailPanel(QWidget):
         except Exception as ex:
             self._cli_preview.setText(f"Errore: {ex}")
 
+    def _get_cv_dest(self) -> str:
+        """Path output finale per la conversione (cartella base + nome generato)."""
+        if not self._current_profile or not hasattr(self, "_combo_preset"):
+            return ""
+        preset_name = self._combo_preset.currentData()
+        preset      = self._current_profile.get_preset(preset_name)
+        if not preset:
+            return ""
+        base = self._cv_base_edit.text().strip() if hasattr(self, "_cv_base_edit") else self._base_dir
+        return make_conversion_subdir(base or self._base_dir,
+                                      self._current_entry.model_name,
+                                      preset.weight_format)
+
     # ── Azioni ────────────────────────────────────────────────────────────────
     def _open_readme(self, e: ModelEntry):
         token = getattr(self, "_current_hf_token", "") or None
@@ -352,12 +455,13 @@ class DetailPanel(QWidget):
     def _open_inference_test(self):
         if not self._current_entry:
             return
-        path = self._dl_dir_edit.text().strip() if hasattr(self, "_dl_dir_edit") else ""
+        # usa il path destinazione già calcolato
+        path = self._get_dl_dest()
         if not path:
             from PyQt6.QtWidgets import QMessageBox
             QMessageBox.information(
                 self, "Percorso mancante",
-                "Specifica la cartella di destinazione del download prima di avviare il test."
+                "Specifica la cartella base prima di avviare il test."
             )
             return
         dlg = InferenceTestDialog(
@@ -377,21 +481,31 @@ class DetailPanel(QWidget):
     def _do_download(self):
         if not self._current_entry:
             return
-        out = self._dl_dir_edit.text().strip()
-        if not out:
+        dest = self._get_dl_dest()
+        if not dest:
             return
-        self.download_requested.emit(self._current_entry.repo_id, out)
+        # persisti la cartella base scelta
+        base = self._dl_base_edit.text().strip()
+        if base:
+            self._base_dir = base
+        self.download_requested.emit(self._current_entry.repo_id, dest)
 
     def _do_conversion(self):
         if not self._current_entry or not self._current_profile:
             return
         preset_name = self._combo_preset.currentData()
-        out = self._cv_dir_edit.text().strip()
-        if not out:
-            return
         preset = self._current_profile.get_preset(preset_name)
         if not preset:
             return
+
+        dest = self._get_cv_dest()
+        if not dest:
+            return
+
+        # persisti la cartella base scelta
+        base = self._cv_base_edit.text().strip() if hasattr(self, "_cv_base_edit") else ""
+        if base:
+            self._base_dir = base
 
         text_only = self._chk_text_only is not None and self._chk_text_only.isChecked()
         task = "text-generation-with-past" if text_only else self._current_profile.task
@@ -404,38 +518,23 @@ class DetailPanel(QWidget):
         ]
         extra = self._flag_panel.get_extra_args() if hasattr(self, "_flag_panel") else []
         args.extend(extra)
-        args.append(out)
+        args.append(dest)
 
-        # segnala text_only al job via metadato nel repo_id (convenzione interna)
         repo_id = self._current_entry.repo_id
         if text_only:
-            repo_id = f"{repo_id}||text_only"   # parsing in conversion_engine
+            repo_id = f"{repo_id}||text_only"
 
-        self.conversion_requested.emit(repo_id, args, out)
+        self.conversion_requested.emit(repo_id, args, dest)
 
     # ── Helpers UI ────────────────────────────────────────────────────────────
-    def _dir_row(self) -> tuple:
-        edit = QLineEdit()
-        edit.setPlaceholderText("/scegli/cartella/output")
-        edit.textChanged.connect(self._update_cli_preview)
-        btn = QPushButton("…")
-        btn.setFixedWidth(28)
-        btn.clicked.connect(lambda: self._browse_dir(edit))
-        return edit, btn
-
-    def _dir_layout(self, edit, btn):
-        row = QHBoxLayout()
-        row.addWidget(edit)
-        row.addWidget(btn)
-        return row
-
-    def _browse_dir(self, edit: QLineEdit):
-        d = QFileDialog.getExistingDirectory(self, "Seleziona cartella", edit.text() or str(Path.home()))
+    def _browse_base(self, edit: QLineEdit):
+        """Apre il file dialog per selezionare la cartella base."""
+        d = QFileDialog.getExistingDirectory(
+            self, "Seleziona cartella base", edit.text() or self._base_dir
+        )
         if d:
             edit.setText(d)
-
-    def _dir_label(self) -> QLabel:
-        return self._section_lbl("CARTELLA DESTINAZIONE")
+            self._base_dir = d   # aggiorna subito per coerenza
 
     @staticmethod
     def _section_lbl(text: str) -> QLabel:
