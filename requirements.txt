@@ -1,0 +1,19 @@
+# OVForge — dipendenze UI e API
+# Installa nell'env OpenVINO: pip install -r requirements.txt --break-system-packages
+
+# UI
+PyQt6>=6.6.0
+PyQt6-WebEngine>=6.6.0   # opzionale — fallback a QTextBrowser se mancante
+
+# HuggingFace
+huggingface_hub>=0.22.0
+
+# Rendering README
+markdown>=3.5.0
+
+# --- Stack conversione (installato separatamente nell'env OpenVINO) ---
+# optimum[openvino]>=1.18.0
+# nncf>=2.9.0
+# openvino>=2024.0.0
+# openvino-genai>=2024.0.0   # opzionale — usato da inference_tester
+# transformers>=4.40.0       # per architetture recenti (Qwen3.5 richiede >=5.13.dev)

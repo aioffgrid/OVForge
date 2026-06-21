@@ -1,0 +1,355 @@
+"""
+Conversion engine — wrappa optimum-cli come subprocess.
+Parsing stdout in real-time per estrarre progresso e messaggi.
+Progettato per girare in QThread con signal emission.
+"""
+
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import logging
+from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+log = logging.getLogger(__name__)
+
+# ── Cerca optimum-cli nell'env corretto ───────────────────────────────────────
+_OPENVINO_ENV = Path("/home/samu/progetti/openvino_env")
+_OPENVINO_ENV_CLI = _OPENVINO_ENV / "bin" / "optimum-cli"
+_OPENVINO_ENV_PY  = _OPENVINO_ENV / "bin" / "python3"
+
+def _find_optimum_cli() -> Optional[str]:
+    if _OPENVINO_ENV_CLI.exists():
+        return str(_OPENVINO_ENV_CLI)
+    return shutil.which("optimum-cli")
+
+def _find_python() -> str:
+    if _OPENVINO_ENV_PY.exists():
+        return str(_OPENVINO_ENV_PY)
+    return "python3"
+
+# ── Architetture con _text variant nativa in optimum-intel ───────────────────
+# Per queste basta --task text-generation-with-past, optimum-intel fa il resto.
+# Per le altre serve fn_get_submodels via script Python.
+_NATIVE_TEXT_VARIANTS = {
+    "qwen2_vl", "qwen2_5_vl", "qwen3_5", "qwen3_5_moe",
+    "gemma3", "gemma4", "qwen3_vl",
+}
+
+def _needs_python_script(model_type: str) -> bool:
+    """True se l'architettura NON ha _text variant nativa → serve script Python."""
+    return model_type.lower() not in _NATIVE_TEXT_VARIANTS
+
+# ── Strutture job ─────────────────────────────────────────────────────────────
+@dataclass
+class ConversionJob:
+    job_id: str
+    repo_id: str
+    output_dir: Path
+    cli_args: list[str]          # argv completo già costruito da profile_resolver
+    estimated_size_gb: float = -1.0
+
+@dataclass
+class ConversionProgress:
+    job_id: str
+    percent: int                 # 0-100
+    message: str
+    phase: str                   # loading | exporting | quantizing | saving | done | error
+    error: str = ""
+
+# ── Pattern stdout optimum-cli ────────────────────────────────────────────────
+# La CLI non ha progress JSON nativo — parseo l'output testuale
+_PATTERNS = [
+    # caricamento modello
+    (re.compile(r"Loading model|Downloading model|Fetching", re.I), "loading", 5),
+    (re.compile(r"config\.json|tokenizer|Loading checkpoint", re.I), "loading", 10),
+    # esportazione
+    (re.compile(r"Converting|Exporting|openvino_model", re.I), "exporting", 30),
+    (re.compile(r"Traced|forward pass|Dynamic shape", re.I), "exporting", 50),
+    # quantizzazione
+    (re.compile(r"Compression|quantiz|NNCF|INT4|INT8|AWQ|scale estimation", re.I), "quantizing", 65),
+    (re.compile(r"calibrat|wikitext|dataset", re.I), "quantizing", 70),
+    (re.compile(r"Finished compression|Compression done", re.I), "quantizing", 85),
+    # salvataggio
+    (re.compile(r"Saving|Writing|openvino_model\.xml|openvino_model\.bin", re.I), "saving", 90),
+    # fine
+    (re.compile(r"Successfully exported|Export done|Model saved", re.I), "done", 100),
+]
+
+def _parse_line(line: str) -> tuple[str, int, str]:
+    """Ritorna (phase, percent, message) dal testo di una riga stdout."""
+    for pattern, phase, pct in _PATTERNS:
+        if pattern.search(line):
+            return phase, pct, line.strip()
+    return "", -1, line.strip()
+
+def _make_text_only_script(model_id: str, weight_format: str,
+                            extra_flags: list, output_dir: str) -> str:
+    """
+    Genera uno script Python temporaneo per export text-only via API.
+    Usa fn_get_submodels per escludere il vision encoder.
+    Funziona per architetture senza _text variant nativa (LLaVA, InternVL, Phi3-V…).
+    """
+    extra = " ".join(extra_flags)
+    return textwrap.dedent(f"""\
+        import sys, logging
+        logging.basicConfig(level=logging.INFO,
+            format="%(asctime)s %(message)s", stream=sys.stdout)
+
+        from optimum.exporters.openvino.__main__ import main_export
+
+        # Cerca il sub-modello LLM nei pattern comuni per architettura VLM
+        def text_only_submodels(model):
+            for attr in ["language_model", "text_model", "text", "model"]:
+                if hasattr(model, attr):
+                    sub = getattr(model, attr)
+                    # esclude il modello stesso e oggetti non-torch
+                    import torch.nn as nn
+                    if isinstance(sub, nn.Module) and sub is not model:
+                        print(f"  ✂ escluso vision, uso: {{attr}}")
+                        return {{"language_model": sub}}
+            raise RuntimeError(
+                f"Impossibile trovare il LLM in {{type(model).__name__}}. "
+                "Architettura non supportata per potatura automatica."
+            )
+
+        main_export(
+            model_name_or_path = {model_id!r},
+            output             = {output_dir!r},
+            task               = "text-generation-with-past",
+            trust_remote_code  = True,
+            fn_get_submodels   = text_only_submodels,
+        )
+        print("Export text-only completato.")
+    """)
+
+
+# ── Runner sincrono (da wrappare in QThread) ──────────────────────────────────
+def run_conversion(
+    job: ConversionJob,
+    progress_cb: Callable[[ConversionProgress], None],
+    cancelled_flag: Callable[[], bool]
+) -> bool:
+    """
+    Esegue la conversione via subprocess.
+    Se job.repo_id contiene '||text_only', smista verso la modalità
+    text-only (CLI nativa o script Python con fn_get_submodels).
+    """
+    # ── parsing metadato text_only ────────────────────────────────────────────
+    repo_id   = job.repo_id
+    text_only = False
+    if "||text_only" in repo_id:
+        repo_id   = repo_id.replace("||text_only", "")
+        text_only = True
+
+    # ── risolvi quale CLI/Python usare ───────────────────────────────────────
+    cli_path = _find_optimum_cli()
+    if not cli_path:
+        progress_cb(ConversionProgress(
+            job_id=job.job_id, percent=0, phase="error",
+            message="optimum-cli non trovato",
+            error="Installa con: pip install optimum-intel[openvino]"
+        ))
+        return False
+
+    job.output_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── text-only: scegli percorso CLI nativo vs script Python ───────────────
+    if text_only:
+        # leggi model_type dal config.json in cache HF (già scaricato)
+        model_type = _get_model_type_from_args(job.cli_args)
+
+        if _needs_python_script(model_type):
+            # architettura senza _text variant → script con fn_get_submodels
+            weight_fmt  = _get_arg_value(job.cli_args, "--weight-format") or "int4"
+            extra_flags = _get_extra_flags(job.cli_args)
+            script_src  = _make_text_only_script(
+                repo_id, weight_fmt, extra_flags, str(job.output_dir)
+            )
+            return _run_python_script(
+                script_src, job, repo_id, progress_cb, cancelled_flag
+            )
+        # altrimenti cade nel percorso CLI standard con task già sovrascritto
+
+    # ── percorso CLI standard ─────────────────────────────────────────────────
+    cli_args = list(job.cli_args)
+    # rimpiazza repo_id nel caso contenesse il suffisso ||text_only
+    for i, a in enumerate(cli_args):
+        if "||text_only" in a:
+            cli_args[i] = a.replace("||text_only", "")
+    if cli_args and cli_args[0] == "optimum-cli":
+        cli_args[0] = cli_path
+
+    log.info(f"[{job.job_id}] avvio: {' '.join(cli_args[:6])}")
+    progress_cb(ConversionProgress(
+        job_id=job.job_id, percent=1, phase="loading",
+        message=f"Avvio: {' '.join(cli_args[1:6])}..."
+    ))
+    return _run_subprocess(cli_args, job, progress_cb, cancelled_flag)
+
+
+def _run_python_script(script_src: str, job: ConversionJob, repo_id: str,
+                        progress_cb, cancelled_flag) -> bool:
+    """Scrive uno script temporaneo e lo lancia con il Python dell'env."""
+    import tempfile
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".py", prefix="ovforge_text_only_",
+        delete=False, encoding="utf-8"
+    ) as f:
+        f.write(script_src)
+        script_path = f.name
+
+    log.info(f"[{job.job_id}] text-only via script: {script_path}")
+    progress_cb(ConversionProgress(
+        job_id=job.job_id, percent=1, phase="loading",
+        message=f"✂ Solo LLM — export via fn_get_submodels per {repo_id}"
+    ))
+
+    py = _find_python()
+    return _run_subprocess([py, script_path], job, progress_cb, cancelled_flag,
+                            cleanup_file=script_path)
+
+
+def _run_subprocess(cmd: list, job: ConversionJob,
+                     progress_cb, cancelled_flag,
+                     cleanup_file: str = None) -> bool:
+    """Runner generico subprocess con progress parsing."""
+    last_pct, last_phase = 0, "loading"
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1, encoding="utf-8", errors="replace"
+        )
+        stderr_lines = []
+        for line in proc.stdout:
+            if cancelled_flag():
+                proc.terminate()
+                progress_cb(ConversionProgress(
+                    job_id=job.job_id, percent=last_pct, phase="error",
+                    message="Cancellato", error="Cancelled"
+                ))
+                return False
+            if not line.strip():
+                continue
+            stderr_lines.append(line)
+            phase, pct, msg = _parse_line(line)
+            if pct > last_pct: last_pct = pct
+            if phase:           last_phase = phase
+            progress_cb(ConversionProgress(
+                job_id=job.job_id, percent=last_pct,
+                phase=last_phase, message=msg
+            ))
+        proc.wait()
+
+        if proc.returncode == 0:
+            xml_files = list(job.output_dir.glob("*.xml"))
+            if xml_files:
+                progress_cb(ConversionProgress(
+                    job_id=job.job_id, percent=100, phase="done",
+                    message=f"✓ Completato → {job.output_dir}"
+                ))
+                return True
+            err = "Nessun .xml trovato in output"
+            progress_cb(ConversionProgress(
+                job_id=job.job_id, percent=last_pct, phase="error",
+                message=err, error=err
+            ))
+            return False
+        else:
+            tail = "".join(stderr_lines[-15:])
+            progress_cb(ConversionProgress(
+                job_id=job.job_id, percent=last_pct, phase="error",
+                message=f"Errore (codice {proc.returncode})", error=tail
+            ))
+            return False
+    except Exception as e:
+        log.exception(f"[{job.job_id}] eccezione")
+        progress_cb(ConversionProgress(
+            job_id=job.job_id, percent=0, phase="error",
+            message=str(e), error=str(e)
+        ))
+        return False
+    finally:
+        if cleanup_file:
+            import os
+            try: os.unlink(cleanup_file)
+            except: pass
+
+
+# ── Helper: estrai valori dagli args CLI ──────────────────────────────────────
+def _get_arg_value(args: list, flag: str) -> Optional[str]:
+    try:
+        i = args.index(flag)
+        return args[i + 1] if i + 1 < len(args) else None
+    except ValueError:
+        return None
+
+def _get_model_type_from_args(args: list) -> str:
+    """Legge model_type dal config.json della cache HF, dato il model_id negli args."""
+    model_id = _get_arg_value(args, "--model") or ""
+    if not model_id:
+        return ""
+    try:
+        from huggingface_hub import hf_hub_download
+        import json
+        cfg_path = hf_hub_download(model_id, "config.json")
+        with open(cfg_path) as f:
+            return json.load(f).get("model_type", "")
+    except Exception:
+        return ""
+
+def _get_extra_flags(args: list) -> list:
+    """Estrae i flag extra (escludendo model, task, weight-format, output)."""
+    skip_next = False
+    skip_flags = {"--model", "--task", "--weight-format", "optimum-cli",
+                  "export", "openvino"}
+    result = []
+    for i, a in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
+        if a in skip_flags:
+            skip_next = (a in {"--model", "--task", "--weight-format"})
+            continue
+        if not a.startswith("-") and i == len(args) - 1:
+            continue   # ultimo argomento = output dir
+        result.append(a)
+    return result
+
+
+# ── Downloader per modelli già convertiti (IR diretti) ────────────────────────
+def run_download(
+    repo_id: str,
+    output_dir: Path,
+    hf_token: Optional[str],
+    progress_cb: Callable[[int, int, str], None],
+    cancelled_flag: Callable[[], bool]
+) -> bool:
+    """
+    Scarica un modello già convertito (IR) da HF hub.
+    progress_cb(downloaded_bytes, total_bytes, filename)
+    """
+    try:
+        from huggingface_hub import snapshot_download
+    except ImportError:
+        progress_cb(0, 0, "ERRORE: huggingface_hub non installato")
+        return False
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        snapshot_download(
+            repo_id=repo_id,
+            local_dir=str(output_dir),
+            token=hf_token or None,
+            tqdm_class=None,   # no tqdm, usiamo callback
+            local_files_only=False,
+        )
+        progress_cb(100, 100, "Download completato")
+        return True
+    except Exception as e:
+        log.exception(f"Download fallito per {repo_id}")
+        progress_cb(0, 0, f"ERRORE: {e}")
+        return False
