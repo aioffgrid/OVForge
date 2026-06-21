@@ -182,6 +182,14 @@ class HFClient:
     def get_hf_token(self) -> str:
         return self._get_meta("hf_token") or ""
 
+    def get_cache_scan_dir(self) -> str:
+        """Ultima cartella scansionata dal CachePanel."""
+        return self._get_meta("cache_scan_dir") or str(Path.home())
+
+    def set_cache_scan_dir(self, path: str):
+        if path:
+            self._set_meta("cache_scan_dir", path)
+
     # ── Refresh catalogo OpenVINO org ─────────────────────────────────────────
     def refresh_openvino_catalog(self, force: bool = False,
                                   progress_cb=None) -> int:

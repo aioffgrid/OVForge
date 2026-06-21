@@ -329,27 +329,108 @@ def run_download(
     cancelled_flag: Callable[[], bool]
 ) -> bool:
     """
-    Scarica un modello già convertito (IR) da HF hub.
+    Scarica un modello IR da HF hub con progress reale file per file.
+    Supporta resume: i file già presenti e integri vengono saltati.
     progress_cb(downloaded_bytes, total_bytes, filename)
     """
     try:
-        from huggingface_hub import snapshot_download
+        from huggingface_hub import HfApi, hf_hub_download
     except ImportError:
         progress_cb(0, 0, "ERRORE: huggingface_hub non installato")
         return False
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    api = HfApi(token=hf_token or None)
+
+    # ── 1. Lista file nel repo con dimensioni ─────────────────────────────────
     try:
-        snapshot_download(
-            repo_id=repo_id,
-            local_dir=str(output_dir),
-            token=hf_token or None,
-            tqdm_class=None,   # no tqdm, usiamo callback
-            local_files_only=False,
-        )
-        progress_cb(100, 100, "Download completato")
-        return True
+        progress_cb(0, 0, "Recupero lista file dal repo…")
+        repo_files = list(api.list_repo_tree(repo_id, recursive=True))
     except Exception as e:
-        log.exception(f"Download fallito per {repo_id}")
-        progress_cb(0, 0, f"ERRORE: {e}")
+        log.exception(f"list_repo_tree fallita per {repo_id}")
+        progress_cb(0, 0, f"ERRORE: impossibile listare il repo — {e}")
         return False
+
+    if cancelled_flag():
+        progress_cb(0, 0, "Annullato")
+        return False
+
+    # estrai solo i file (non le dir), con size lfs o size standard
+    file_infos = []
+    for item in repo_files:
+        # RepoFile (huggingface_hub >= 0.21) ha sia .path che .rfilename
+        path = getattr(item, "path", None) or getattr(item, "rfilename", None)
+        if not path:
+            continue
+        lfs  = getattr(item, "lfs", None)
+        size = lfs.size if lfs else (getattr(item, "size", 0) or 0)
+        file_infos.append((path, int(size)))
+
+    if not file_infos:
+        progress_cb(0, 0, "ERRORE: nessun file trovato nel repo")
+        return False
+
+    total_bytes = sum(s for _, s in file_infos)
+    downloaded_bytes = 0
+    n = len(file_infos)
+
+    log.info(f"Download {repo_id}: {n} file, {total_bytes/(1024**3):.2f} GB totali")
+
+    # ── 2. Scarica file per file con resume ───────────────────────────────────
+    for idx, (filename, file_size) in enumerate(file_infos):
+        if cancelled_flag():
+            progress_cb(downloaded_bytes, total_bytes, "Annullato")
+            return False
+
+        dest = output_dir / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+
+        # resume: se il file esiste già con la dimensione corretta, salta
+        if dest.exists() and file_size > 0 and dest.stat().st_size == file_size:
+            log.info(f"  skip (già presente): {filename}")
+            downloaded_bytes += file_size
+            progress_cb(
+                downloaded_bytes, total_bytes,
+                f"[{idx+1}/{n}] ✓ skip {filename}"
+            )
+            continue
+
+        # download con hf_hub_download → cache locale → copia in local_dir
+        label = f"[{idx+1}/{n}] {filename}"
+        progress_cb(downloaded_bytes, total_bytes, f"↓ {label}")
+        try:
+            cached = hf_hub_download(
+                repo_id   = repo_id,
+                filename  = filename,
+                token     = hf_token or None,
+                local_dir = str(output_dir),
+                # force_download=False: usa ETag per resume automatico
+            )
+        except Exception as e:
+            log.warning(f"  download fallito {filename}: {e}")
+            progress_cb(downloaded_bytes, total_bytes,
+                        f"⚠ errore su {filename}: {e}")
+            # non blocca — tenta gli altri file
+            continue
+
+        downloaded_bytes += file_size
+        progress_cb(downloaded_bytes, total_bytes, f"✓ {label}")
+
+    if cancelled_flag():
+        progress_cb(downloaded_bytes, total_bytes, "Annullato")
+        return False
+
+    # ── 3. Verifica integrità finale ──────────────────────────────────────────
+    missing = [
+        fname for fname, fsize in file_infos
+        if not (output_dir / fname).exists()
+    ]
+    if missing:
+        msg = f"File mancanti dopo download: {', '.join(missing[:3])}"
+        log.warning(msg)
+        progress_cb(downloaded_bytes, total_bytes, f"⚠ {msg}")
+        return False
+
+    progress_cb(total_bytes, total_bytes,
+                f"✓ Download completato ({n} file, {total_bytes/(1024**3):.2f} GB)")
+    return True

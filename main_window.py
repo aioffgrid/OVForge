@@ -283,6 +283,10 @@ class MainWindow(QMainWindow):
         self._btn_refresh = QPushButton("↻  Aggiorna Catalogo")
         self._btn_refresh.setFixedWidth(180)
 
+        self._btn_cache = QPushButton("📁  Cache Locale")
+        self._btn_cache.setFixedWidth(130)
+        self._btn_cache.setToolTip("Gestisci modelli scaricati e convertiti")
+
         self._btn_settings = QPushButton("⚙")
         self._btn_settings.setFixedWidth(36)
         self._btn_settings.setToolTip("Impostazioni")
@@ -292,6 +296,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(lbl_sub)
         layout.addStretch()
         layout.addWidget(self._btn_refresh)
+        layout.addWidget(self._btn_cache)
         layout.addWidget(self._btn_settings)
         return header
 
@@ -302,6 +307,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self):
         self._btn_refresh.clicked.connect(lambda: self._do_refresh_catalog(force=True))
         self._btn_settings.clicked.connect(self._open_settings)
+        self._btn_cache.clicked.connect(self._open_cache_panel)
 
         # filtri → aggiorna query catalogo
         self._filter_panel.filters_changed.connect(self._apply_filters)
@@ -510,6 +516,70 @@ class MainWindow(QMainWindow):
         category = entry.category if entry else "llm_chat"
         dlg = InferenceTestDialog(output_dir, repo_id, category, parent=self)
         dlg.exec()
+
+    # ── Cache Panel ───────────────────────────────────────────────────────────
+    def _open_cache_panel(self):
+        from cache_panel import CachePanel
+        last_dir = self._client.get_cache_scan_dir()
+        dlg = CachePanel(
+            hf_token = self._client.get_hf_token(),
+            last_dir = last_dir,
+            parent   = self,
+        )
+        dlg.test_requested.connect(self._on_test_requested)
+        dlg.download_requested.connect(self._on_download_requested)
+        dlg.convert_requested.connect(self._on_convert_local_requested)
+        dlg.exec()
+        # persiste la cartella scansionata
+        self._client.set_cache_scan_dir(dlg.get_scan_dir())
+
+    def _on_convert_local_requested(self, local_path: str, repo_id: str):
+        """
+        Dal CachePanel: apre il detail panel con il modello locale.
+        Se repo_id è noto cerca il profilo, altrimenti usa profilo generico.
+        Il CLI userà --model /path/locale invece di repo_id HF.
+        """
+        from hf_client import ModelEntry
+        from pathlib import Path as _Path
+        import json
+
+        path = _Path(local_path)
+
+        # leggi config.json per architettura e categoria
+        cfg = {}
+        cfg_path = path / "config.json"
+        if cfg_path.exists():
+            try:
+                with open(cfg_path) as f:
+                    cfg = json.load(f)
+            except Exception:
+                pass
+
+        archs = cfg.get("architectures") or []
+        arch  = archs[0] if archs else ""
+
+        # costruisci un ModelEntry sintetico per il detail panel
+        entry = self._client.get_model(repo_id) if repo_id else None
+        if not entry:
+            from cache_manager import _guess_category
+            entry = ModelEntry(
+                repo_id        = local_path,   # path locale come repo_id
+                author         = "locale",
+                model_name     = path.name,
+                is_converted   = False,
+                architecture   = arch,
+                category       = _guess_category(cfg),
+                quant_format   = "safetensors",
+                param_billions = -1.0,
+                size_gb        = -1.0,
+            )
+
+        profile = self._resolver.resolve(arch, repo_id or path.name)
+        self._detail_panel.load(entry, profile)
+
+        # sovrascrive il repo_id nell'entry con il path locale
+        # così build_cli_args userà --model /path/locale
+        entry.repo_id = local_path
 
     # ── Settings ──────────────────────────────────────────────────────────────
     def _open_settings(self):
