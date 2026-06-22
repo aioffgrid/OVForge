@@ -306,6 +306,10 @@ class HFClient:
                     continue
                 if m.id.startswith("OpenVINO/"):
                     continue
+                # MLX = Apple Silicon only, non convertibile con optimum-cli
+                tags_set = {t.lower() for t in (m.tags or [])}
+                if "mlx" in tags_set or "-mlx" in m.id.lower():
+                    continue
 
                 arch = ""
                 if m.config and isinstance(m.config, dict):
