@@ -109,9 +109,9 @@ QCheckBox::indicator:checked {
     background: #1A5A9A;
     border-color: #5FB3FF;
 }
-QLabel { color: #AAA; }
-QLabel#label_title { color: #5FB3FF; font-size: 13px; font-weight: bold; }
-QLabel#label_section { color: #555; font-size: 10px; letter-spacing: 0.1em; }
+QLabel { color: #C8C8C8; }
+QLabel#label_title { color: #5FB3FF; font-size: 22px; font-weight: bold; }
+QLabel#label_section { color: #888; font-size: 10px; letter-spacing: 0.1em; }
 QLabel#badge_converted { color: #4CAF50; }
 QLabel#badge_raw { color: #FF9800; }
 QLabel#badge_unknown { color: #FF5252; }
@@ -134,7 +134,7 @@ QProgressBar::chunk { background: #1A5A9A; }
 QProgressBar#bar_done::chunk { background: #4CAF50; }
 QProgressBar#bar_error::chunk { background: #FF5252; }
 QStatusBar { background: #0A0A0A; border-top: 1px solid #1E1E1E; }
-QStatusBar QLabel { color: #555; font-size: 10px; }
+QStatusBar QLabel { color: #999; font-size: 10px; }
 QGroupBox {
     border: 1px solid #1E1E1E;
     margin-top: 16px;
@@ -266,19 +266,53 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         header = QWidget()
-        header.setFixedHeight(48)
+        header.setFixedHeight(68)
         header.setObjectName("header")
         header.setStyleSheet("#header { background: #080808; border-bottom: 1px solid #1A1A1A; }")
 
         layout = QHBoxLayout(header)
         layout.setContentsMargins(16, 0, 16, 0)
+        layout.setSpacing(0)
 
-        lbl_logo = QLabel("⬡ OVForge")
+        # icona PNG se disponibile, altrimenti emoji
+        icon_path = Path(__file__).parent / "assets" / "ovforge_256.png"
+        if icon_path.exists():
+            from PyQt6.QtGui import QPixmap
+            lbl_icon = QLabel()
+            lbl_icon.setPixmap(
+                QPixmap(str(icon_path)).scaled(
+                    40, 40,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            lbl_icon.setFixedSize(40, 40)
+            layout.addWidget(lbl_icon)
+            layout.addSpacing(10)
+
+        # blocco testo: OVForge + sottotitolo
+        text_col = QVBoxLayout()
+        text_col.setSpacing(1)
+        text_col.setContentsMargins(0, 0, 0, 0)
+
+        lbl_logo = QLabel("OVForge")
         lbl_logo.setObjectName("label_title")
-        lbl_logo.setFont(QFont("JetBrains Mono", 14, QFont.Weight.Bold))
+        lbl_logo.setFont(QFont("JetBrains Mono", 22, QFont.Weight.Bold))
+        lbl_logo.setStyleSheet(
+            "color: #5FB3FF; font-size: 22px; font-weight: bold;"
+            "text-shadow: 0px 0px 8px #1A5A9A;"  # non supportato da Qt ma innocuo
+        )
 
         lbl_sub = QLabel("OpenVINO Model Manager")
-        lbl_sub.setStyleSheet("color: #333; font-size: 11px;")
+        lbl_sub.setStyleSheet(
+            "color: #5f2485; font-size: 13px; font-weight: bold; letter-spacing: 0.04em;"
+        )
+
+        text_col.addWidget(lbl_logo)
+        text_col.addWidget(lbl_sub)
+        layout.addLayout(text_col)
+
+        layout.addStretch()
 
         self._btn_refresh = QPushButton("↻  Aggiorna Catalogo")
         self._btn_refresh.setFixedWidth(180)
@@ -291,12 +325,10 @@ class MainWindow(QMainWindow):
         self._btn_settings.setFixedWidth(36)
         self._btn_settings.setToolTip("Impostazioni")
 
-        layout.addWidget(lbl_logo)
-        layout.addSpacing(12)
-        layout.addWidget(lbl_sub)
-        layout.addStretch()
         layout.addWidget(self._btn_refresh)
+        layout.addSpacing(6)
         layout.addWidget(self._btn_cache)
+        layout.addSpacing(6)
         layout.addWidget(self._btn_settings)
         return header
 

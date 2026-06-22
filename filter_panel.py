@@ -302,5 +302,5 @@ class FilterPanel(QWidget):
     def _section_label(text: str) -> QLabel:
         lbl = QLabel(text)
         lbl.setObjectName("label_section")
-        lbl.setStyleSheet("color: #444; font-size: 9px; letter-spacing: 0.12em; padding-top: 6px;")
+        lbl.setStyleSheet("color: #888; font-size: 10px; letter-spacing: 0.12em; padding-top: 6px;")
         return lbl
