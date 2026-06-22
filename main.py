@@ -46,7 +46,23 @@ from main_window import MainWindow
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OVForge")
+    app.setApplicationDisplayName("OVForge")
     app.setApplicationVersion("0.1.0")
+
+    # icona applicazione — usata da taskbar, alt-tab, titolo finestra
+    icon_path = ROOT_DIR / "assets" / "ovforge_256.png"
+    if icon_path.exists():
+        from PyQt6.QtGui import QIcon
+        app.setWindowIcon(QIcon(str(icon_path)))
+
+    # nome processo visibile in taskbar Wayland e ps/top
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        PR_SET_NAME = 15
+        libc.prctl(PR_SET_NAME, b"ovforge", 0, 0, 0)
+    except Exception:
+        pass   # non critico — fallback silenzioso su sistemi senza prctl
 
     db_path       = DATA_DIR / "cache.db"
     profiles_path = ROOT_DIR / "profiles.json"
