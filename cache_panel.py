@@ -325,8 +325,7 @@ class CachePanel(QDialog):
             self.accept()
 
         elif action == Action.OPEN_FOLDER:
-            import subprocess as sp
-            sp.Popen(["xdg-open", str(m.path)])
+            subprocess.Popen(["xdg-open", str(m.path)])
 
         elif action == Action.DELETE:
             reply = QMessageBox.question(

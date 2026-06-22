@@ -266,12 +266,7 @@ class ReadmeViewer(QDialog):
             "color: #1A5A9A; font-size: 10px; padding: 4px 10px;"
         )
         hf_url = f"https://huggingface.co/{repo_id}"
-        btn_hf.clicked.connect(
-            lambda: (
-                self._web.load(QUrl(hf_url)) if self._use_webengine
-                else QDesktopServices.openUrl(QUrl(hf_url))
-            )
-        )
+        btn_hf.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(hf_url)))
         hl.addWidget(btn_hf)
         return hdr
 
@@ -312,5 +307,5 @@ class ReadmeViewer(QDialog):
 
     def closeEvent(self, event):
         if self._worker and self._worker.isRunning():
-            self._worker.terminate()
+            self._worker.quit()   # segnale gentile — il thread termina al prossimo checkpoint
         event.accept()

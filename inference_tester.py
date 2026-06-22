@@ -351,7 +351,7 @@ class InferenceTestDialog(QDialog):
         )
 
     def closeEvent(self, event):
-        if self._worker and self._worker.isRunning():
+        if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(2000)
         event.accept()
