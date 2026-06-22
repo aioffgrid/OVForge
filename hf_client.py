@@ -198,6 +198,20 @@ class HFClient:
         if path:
             self._set_meta("output_base_dir", path)
 
+    def get_env_cli_path(self) -> str:
+        """Path manuale a optimum-cli (vuoto = auto-discovery)."""
+        return self._get_meta("env_cli_path") or ""
+
+    def set_env_cli_path(self, path: str):
+        self._set_meta("env_cli_path", path.strip())
+
+    def get_env_python_path(self) -> str:
+        """Path manuale al Python dell'env (vuoto = sys.executable)."""
+        return self._get_meta("env_python_path") or ""
+
+    def set_env_python_path(self, path: str):
+        self._set_meta("env_python_path", path.strip())
+
     # ── Refresh catalogo OpenVINO org ─────────────────────────────────────────
     def refresh_openvino_catalog(self, force: bool = False,
                                   progress_cb=None) -> int:

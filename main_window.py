@@ -326,6 +326,8 @@ class MainWindow(QMainWindow):
         # propaga token HF e cartella base al detail panel subito
         self._detail_panel.set_hf_token(self._client.get_hf_token())
         self._detail_panel.set_base_dir(self._client.get_output_base_dir())
+        # applica env override al conversion engine
+        self._apply_env_settings()
 
     # ── Refresh catalogo ──────────────────────────────────────────────────────
     def _do_refresh_catalog(self, force: bool = False):
@@ -588,11 +590,21 @@ class MainWindow(QMainWindow):
         entry.repo_id = local_path
 
     # ── Settings ──────────────────────────────────────────────────────────────
+    def _apply_env_settings(self):
+        """Legge i path env da SQLite e li propaga al conversion engine."""
+        from conversion_engine import set_env_override
+        set_env_override(
+            cli_path = self._client.get_env_cli_path() or None,
+            py_path  = self._client.get_env_python_path() or None,
+        )
+
     def _open_settings(self):
         dlg = SettingsDialog(self._client, self)
         dlg.exec()
-        # aggiorna token nel detail panel se l'utente lo ha modificato
         self._detail_panel.set_hf_token(self._client.get_hf_token())
+        self._detail_panel.set_base_dir(self._client.get_output_base_dir())
+        # riapplica eventuali nuovi path env
+        self._apply_env_settings()
 
     # ── README viewer (da doppio click o context menu catalogo) ──────────────
     def _on_readme_requested(self, repo_id: str):

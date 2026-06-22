@@ -6,77 +6,112 @@ GUI desktop (PyQt6) per navigare, scaricare e convertire modelli LLM per OpenVIN
 
 ```
 ovforge/
-├── main.py                    # Entrypoint: python main.py
+├── main.py                     # Entrypoint
+├── run.sh                      # Launcher (auto-discovery Python + Wayland/X11)
 ├── requirements.txt
+├── profiles.json               # Profili architettura → flag optimum-cli
 ├── data/
-│   ├── profiles.json          # Profili architettura → flag optimum-cli
-│   ├── cache.db               # SQLite: catalogo modelli + size cache
-│   └── ovforge.log
-├── core/
-│   ├── hf_client.py           # HF API + cache SQLite
-│   ├── profile_resolver.py    # Lookup architettura → profilo conversione
-│   └── conversion_engine.py   # subprocess optimum-cli + download
-└── ui/
-    ├── main_window.py         # Finestra principale
-    ├── filter_panel.py        # Sidebar filtri (sinistra)
-    ├── catalog_panel.py       # Tabella modelli (centro)
-    ├── detail_panel.py        # Info + azioni (destra)
-    ├── job_panel.py           # Coda job con progress bar (basso)
-    └── settings_dialog.py     # Token HF e config
+│   ├── cache.db                # SQLite: catalogo modelli + settings + size cache
+│   └── ovforge.log             # Log rotante (5MB × 3)
+├── hf_client.py                # HF API + cache SQLite
+├── profile_resolver.py         # Lookup architettura → profilo conversione
+├── conversion_engine.py        # subprocess optimum-cli + download file-per-file
+├── cache_manager.py            # Scanner cartelle locali: stato IR/RAW + integrità
+├── cache_panel.py              # Dialog gestione cache locale
+├── conversion_log_dialog.py    # Dialog log completo conversione (non modale)
+├── main_window.py              # Finestra principale
+├── filter_panel.py             # Sidebar filtri (sinistra)
+├── catalog_panel.py            # Tabella modelli con ctx menu + doppio click
+├── detail_panel.py             # Info + azioni (destra)
+├── job_panel.py                # Coda job con progress bar (basso)
+├── flag_panel.py               # Chip flag opzionali optimum-cli
+├── readme_viewer.py            # Model card HF (WebEngine o QTextBrowser fallback)
+├── inference_tester.py         # Test sintetico tok/s post-conversione
+└── settings_dialog.py          # Token HF, path env, cartella output
 ```
 
 ## Setup
 
-```bash
-# 1. Installa dipendenze UI
-pip install PyQt6 huggingface_hub
+### Opzione A — virtualenv dedicato (raccomandato)
 
-# 2. Installa stack conversione (nell'env host)
+```bash
+# Crea env nella cartella del progetto
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Dipendenze UI
+pip install PyQt6 PyQt6-WebEngine huggingface_hub markdown
+
+# Stack conversione OpenVINO
 pip install "optimum-intel[openvino]" nncf
 
-# 3. Avvia
-cd ovforge
-python main.py
+# Avvia
+./run.sh
 ```
+
+`run.sh` rileva automaticamente `.venv/bin/python3` nella stessa cartella.
+
+### Opzione B — env esterno già attivato
+
+```bash
+# Attiva il tuo env (es. conda, virtualenv)
+source /path/to/env/bin/activate
+
+# Avvia (usa il python3 attivo nel PATH)
+./run.sh
+# oppure direttamente:
+python3 main.py
+```
+
+### Configurazione path manuale (opzionale)
+
+Se `optimum-cli` non viene trovato in automatico, vai in **⚙ Impostazioni**
+e specifica il path manualmente. Il bottone "Verifica configurazione" esegue
+`optimum-cli --version` e mostra la versione di OpenVINO installata.
 
 ## Funzionalità
 
 ### Catalogo modelli
-- **IR OpenVINO** (org `OpenVINO/` su HF): già convertiti, download diretto
-- **Raw HuggingFace**: qualsiasi modello, con rilevamento architettura e profilo conversione consigliato
+- **IR OpenVINO** (org `OpenVINO/` su HF): già convertiti, download diretto con resume
+- **Raw HuggingFace**: qualsiasi modello, con rilevamento architettura e profilo conversione
 
-### Filtri
+### Download con resume
+I modelli IR vengono scaricati file per file con progress reale in byte.
+Se il download viene interrotto, alla ripartenza i file già presenti
+con dimensione corretta vengono saltati automaticamente.
+
+### Cache locale
+Il pannello **📁 Cache Locale** scansiona una cartella e classifica i modelli trovati:
+- **IR completo** → pronto per test inferenza
+- **IR parziale** → file mancanti, resume disponibile
+- **RAW completo** → conversione da locale (no re-download)
+- **RAW parziale** → download interrotto, resume disponibile
+
+### Conversione
+- Preset qualità: FP16, INT8, INT4 Bilanciato, INT4 Quality (AWQ)
+- Flag opzionali via chip interattivi (ratio, group-size, AWQ, dataset…)
+- Log completo in dialog dedicato, riaperto dal bottone 📋 nel job panel
+- VLM: opzione "Solo LLM" per escludere il vision encoder (-60% dimensione)
+
+### Output auto-organizzato
+L'utente sceglie una **cartella base** — le sottocartelle vengono create automaticamente:
+- Download IR: `{base}/{model_name}/`
+- Conversione: `{base}/{model_name}-{format}-ov/`
+
+### Filtri catalogo
 - Fonte: IR convertito / Raw da convertire
 - Categoria: LLM Chat, Embedding, STT, VLM, Diffusion
-- Formato: FP32, FP16, INT8, INT4, RAW
+- Formato: FP32, FP16, INT8, INT4, ONNX, SafeTensors
 - Fascia parametri: 0–4B | 5–9B | 10–14B | 15–36B
 - Dimensione file (GB): slider range
-- Ricerca testo libera
-
-### Dimensione modelli
-La dimensione totale viene calcolata sommando i metadati LFS di ogni file
-(`model_info(files_metadata=True)`) — stessa logica del tooltip HF.
-Il calcolo è lazy (on-demand per click) e cachato in SQLite.
-
-### Profili conversione
-Per ogni architettura sono definiti preset:
-- **FP16**: conversione diretta, qualità massima, più pesante
-- **INT8**: compressione 8-bit, qualità alta
-- **INT4 Bilanciato**: default, buona qualità/velocità
-- **INT4 Quality**: AWQ + scale estimation, qualità massima (lento, richiede dataset calibrazione)
-
-Per modelli raw senza architettura nota, il sistema fa match per famiglia
-e propone il profilo del modello ufficiale più vicino.
-
-### Jobs
-Ogni download/conversione gira in QThread separato con:
-- Progress bar live (parsing stdout optimum-cli)
-- Fase corrente (loading / exporting / quantizing / saving / done)
-- Pulsante annulla in qualsiasi momento
+- Doppio click sulla riga → apre Model Card
+- Tasto destro → menu contestuale (Model Card, apri su HF, copia ID, scarica/converti)
 
 ## Note tecniche
 
-- **Size resolution**: `api.model_info(repo_id, files_metadata=True)` → `sum(s.lfs.size)`
-- **Catalogo OpenVINO**: refresh ogni 6h (configurabile in `HFClient.CATALOG_TTL`)
-- **Database**: SQLite locale in `data/cache.db`, nessuna dipendenza esterna
-- **Subprocess**: optimum-cli deve essere nel PATH dell'ambiente Python host
+- **Auto-discovery** `optimum-cli`: cerca prima in `bin/` accanto a `sys.executable`,
+  poi nel PATH di sistema, poi usa il path manuale da Settings se configurato
+- **Size resolution**: lazy al click sul modello, cachata in SQLite
+- **Catalogo OpenVINO**: refresh ogni 6h, forzabile dal pulsante ↻
+- **Database**: SQLite WAL mode in `data/cache.db` — safe per accessi concorrenti
+- **Log**: `data/ovforge.log` rotante 5MB × 3 backup

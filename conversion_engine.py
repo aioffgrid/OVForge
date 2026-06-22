@@ -16,20 +16,59 @@ from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 
-# ── Cerca optimum-cli nell'env corretto ───────────────────────────────────────
-_OPENVINO_ENV = Path("/home/samu/progetti/openvino_env")
-_OPENVINO_ENV_CLI = _OPENVINO_ENV / "bin" / "optimum-cli"
-_OPENVINO_ENV_PY  = _OPENVINO_ENV / "bin" / "python3"
+# ── Auto-discovery optimum-cli e python3 ─────────────────────────────────────
+#
+# Priorità ricerca optimum-cli:
+#   1. Path configurato dall'utente in Settings (override esplicito)
+#   2. Stessa bin/ del Python che gira OVForge (caso più comune: siamo nell'env)
+#   3. PATH di sistema (fallback)
+#
+# Il path configurato viene passato via _set_env_override() da SettingsDialog
+# dopo che l'utente lo ha salvato. Senza override, si usa l'auto-discovery.
+
+import sys as _sys
+
+_env_cli_override: Optional[str] = None   # impostato da set_env_override()
+_env_py_override:  Optional[str] = None
+
+def set_env_override(cli_path: Optional[str], py_path: Optional[str]):
+    """
+    Chiamato da main_window dopo il caricamento delle settings.
+    Permette all'utente di sovrascrivere i path auto-discovered.
+    """
+    global _env_cli_override, _env_py_override
+    _env_cli_override = cli_path or None
+    _env_py_override  = py_path  or None
+    log.info(f"env override: cli={cli_path!r}  py={py_path!r}")
 
 def _find_optimum_cli() -> Optional[str]:
-    if _OPENVINO_ENV_CLI.exists():
-        return str(_OPENVINO_ENV_CLI)
-    return shutil.which("optimum-cli")
+    """
+    Trova optimum-cli nell'ordine: override utente → bin/ accanto a sys.executable → PATH.
+    """
+    if _env_cli_override and Path(_env_cli_override).exists():
+        return _env_cli_override
+
+    # bin/ dello stesso Python che sta girando (caso env attivato)
+    candidate = Path(_sys.executable).parent / "optimum-cli"
+    if candidate.exists():
+        return str(candidate)
+
+    # PATH sistema
+    found = shutil.which("optimum-cli")
+    if found:
+        return found
+
+    return None
 
 def _find_python() -> str:
-    if _OPENVINO_ENV_PY.exists():
-        return str(_OPENVINO_ENV_PY)
-    return "python3"
+    """
+    Trova il Python corretto: override utente → sys.executable → 'python3'.
+    """
+    if _env_py_override and Path(_env_py_override).exists():
+        return _env_py_override
+
+    # sys.executable è sempre valido (è il Python che sta girando OVForge)
+    return _sys.executable
 
 # ── Architetture con _text variant nativa in optimum-intel ───────────────────
 # Per queste basta --task text-generation-with-past, optimum-intel fa il resto.
