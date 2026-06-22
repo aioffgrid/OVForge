@@ -44,25 +44,32 @@ from main_window import MainWindow
 
 
 def main():
+    # argv[0] deve essere il nome app prima di creare QApplication —
+    # alcuni compositor Wayland leggono argv[0] per il WM_CLASS
+    if sys.argv:
+        sys.argv[0] = "ovforge"
+
     app = QApplication(sys.argv)
-    app.setApplicationName("OVForge")
-    app.setApplicationDisplayName("OVForge")
+    app.setApplicationName("ovforge")          # WM_CLASS instance
+    app.setApplicationDisplayName("OVForge")   # nome visibile in taskbar
     app.setApplicationVersion("0.1.0")
 
-    # icona applicazione — usata da taskbar, alt-tab, titolo finestra
+    # collega la finestra al file .desktop — critico su Wayland per
+    # nome processo e icona in taskbar (GNOME, KDE, ecc.)
+    app.setDesktopFileName("ovforge")
+
+    # icona runtime — titolo finestra, alt-tab, dialog di sistema
     icon_path = ROOT_DIR / "assets" / "ovforge_256.png"
     if icon_path.exists():
         from PyQt6.QtGui import QIcon
         app.setWindowIcon(QIcon(str(icon_path)))
 
-    # nome processo visibile in taskbar Wayland e ps/top
+    # rinomina il processo in ps/top (non influenza Wayland, ma utile)
     try:
         import ctypes
-        libc = ctypes.CDLL("libc.so.6", use_errno=True)
-        PR_SET_NAME = 15
-        libc.prctl(PR_SET_NAME, b"ovforge", 0, 0, 0)
+        ctypes.CDLL("libc.so.6").prctl(15, b"ovforge", 0, 0, 0)
     except Exception:
-        pass   # non critico — fallback silenzioso su sistemi senza prctl
+        pass
 
     db_path       = DATA_DIR / "cache.db"
     profiles_path = ROOT_DIR / "profiles.json"

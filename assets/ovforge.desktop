@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OVForge
+GenericName=OpenVINO Model Manager
+Comment=Browse, download and convert LLM/VLM models for Intel OpenVINO
+Exec=/home/samu/progetti/ovforge/run.sh
+Icon=/home/samu/progetti/ovforge/assets/ovforge_256.png
+Terminal=false
+Categories=Development;Science;
+Keywords=openvino;llm;ai;intel;arc;model;converter;
+StartupWMClass=ovforge
+StartupNotify=true
