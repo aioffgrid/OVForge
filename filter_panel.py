@@ -77,25 +77,63 @@ class FilterPanel(QWidget):
         self._layout.addWidget(self._section_label("CERCA"))
         self._search_edit = QLineEdit()
         self._search_edit.setPlaceholderText("modello, architettura…")
+        self._search_edit.setFixedHeight(28)
+        self._search_edit.setStyleSheet(
+            "QLineEdit { background: #141414; border: 1px solid #2A2A2A; "
+            "color: #CCC; padding: 4px 8px; font-size: 11px; }"
+            "QLineEdit:focus { border-color: #1A5A9A; }"
+        )
         self._search_edit.textChanged.connect(self._debounce.start)
         self._layout.addWidget(self._search_edit)
         self._search_hint = QLabel("")
         self._search_hint.setWordWrap(True)
-        self._search_hint.setStyleSheet("color: #444; font-size: 9px; padding: 0 0 4px 0;")
+        self._search_hint.setStyleSheet("color: #555; font-size: 10px; padding: 2px 0 4px 0;")
         self._layout.addWidget(self._search_hint)
-        self._layout.addSpacing(4)
+        self._layout.addSpacing(6)
 
     # ── Sezione: fonte (convertiti / raw / tutti) ─────────────────────────────
     def _build_source_filter(self):
         self._layout.addWidget(self._section_label("FONTE"))
         box = QGroupBox()
         box.setFlat(True)
+        box.setStyleSheet("""
+            QGroupBox {
+                background: #111;
+                border: 1px solid #1E1E1E;
+                border-radius: 4px;
+                margin-top: 2px;
+                padding: 6px 4px;
+            }
+            QRadioButton {
+                color: #888;
+                font-size: 11px;
+                padding: 3px 4px;
+                spacing: 8px;
+            }
+            QRadioButton:checked {
+                color: #E0E0E0;
+            }
+            QRadioButton::indicator {
+                width: 13px;
+                height: 13px;
+                border: 1px solid #444;
+                border-radius: 7px;
+                background: #111;
+            }
+            QRadioButton::indicator:checked {
+                background: #1A5A9A;
+                border-color: #5FB3FF;
+            }
+            QRadioButton::indicator:hover {
+                border-color: #5FB3FF;
+            }
+        """)
         vl = QVBoxLayout(box)
-        vl.setContentsMargins(0, 4, 0, 4)
-        vl.setSpacing(4)
+        vl.setContentsMargins(6, 4, 6, 4)
+        vl.setSpacing(2)
 
         self._bg_source = QButtonGroup(self)
-        opts = [("Tutti", "all"), ("✓ IR OpenVINO", "converted"), ("⟳ Da convertire", "raw")]
+        opts = [("Tutti", "all"), ("✓  IR OpenVINO", "converted"), ("⟳  Da convertire", "raw")]
         for i, (label, key) in enumerate(opts):
             rb = QRadioButton(label)
             rb.setProperty("source_key", key)
@@ -106,7 +144,7 @@ class FilterPanel(QWidget):
 
         self._bg_source.idToggled.connect(self._on_source_changed)
         self._layout.addWidget(box)
-        self._layout.addSpacing(8)
+        self._layout.addSpacing(10)
 
     # ── Sezione: categoria ────────────────────────────────────────────────────
     def _build_category_filter(self):
@@ -196,11 +234,14 @@ class FilterPanel(QWidget):
         src = btn.property("source_key")
         if src == "raw":
             self._search_edit.setPlaceholderText("cerca su HuggingFace…")
-            self._search_hint.setText("⟳ Digita per cercare modelli raw su HF")
-            self._search_hint.setStyleSheet("color: #FF9800; font-size: 9px;")
+            self._search_hint.setText("⟳  Digita per cercare modelli raw su HF")
+            self._search_hint.setStyleSheet(
+                "color: #FF9800; font-size: 10px; font-weight: bold; padding: 2px 0 4px 0;"
+            )
         else:
             self._search_edit.setPlaceholderText("modello, architettura…")
             self._search_hint.setText("")
+            self._search_hint.setStyleSheet("color: #555; font-size: 10px; padding: 2px 0 4px 0;")
         self._debounce.start()
 
     # ── Reset ─────────────────────────────────────────────────────────────────

@@ -104,10 +104,14 @@ class DetailPanel(QWidget):
         self._vl.addStretch()
 
     def _clear_inner(self):
-        while self._vl.count():
-            item = self._vl.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        def _clear_layout(layout):
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+                elif item.layout():
+                    _clear_layout(item.layout())
+        _clear_layout(self._vl)
 
     # ── Carica modello ────────────────────────────────────────────────────────
     def load(self, entry: ModelEntry, profile: ConversionProfile):
