@@ -1,11 +1,12 @@
 {
   "_meta": {
-    "version": "1.0",
-    "source": "Derived from OpenVINO org official models + openvino_notebooks",
+    "version": "1.1",
+    "source": "Derived from OpenVINO org official models + openvino_notebooks + catalog analysis",
     "last_updated": "2025-06",
     "note": "arch_key matches config.json architectures[0] from HuggingFace models"
   },
   "families": {
+
     "LlamaForCausalLM": {
       "display_name": "Llama / Llama-2 / Llama-3",
       "category": "llm_chat",
@@ -27,8 +28,9 @@
       "task": "text-generation-with-past",
       "notes": "AWQ disponibile ma richiede calibrazione (~30min extra su CPU)"
     },
+
     "MistralForCausalLM": {
-      "display_name": "Mistral / Mixtral",
+      "display_name": "Mistral / Mistral-v0.x",
       "category": "llm_chat",
       "official_reference": "OpenVINO/Mistral-7B-Instruct-v0.2-int4-ov",
       "supported_formats": ["fp16", "int8", "int4"],
@@ -48,6 +50,24 @@
       "task": "text-generation-with-past",
       "notes": "group-size 64 preferito a 128 su Mistral per qualità"
     },
+
+    "MixtralForCausalLM": {
+      "display_name": "Mixtral (MoE)",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/mixtral-8x7b-instruct-v0.1-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "MoE 8x7B / 8x22B — richiede molta RAM (48GB+ per fp16)"
+    },
+
     "Qwen2ForCausalLM": {
       "display_name": "Qwen2 / Qwen2.5",
       "category": "llm_chat",
@@ -68,10 +88,11 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
+
     "Qwen3ForCausalLM": {
       "display_name": "Qwen3 (LLM)",
       "category": "llm_chat",
-      "official_reference": "OpenVINO/Qwen3.5-4B-fp16-ov",
+      "official_reference": "OpenVINO/Qwen3-4B-fp16-ov",
       "supported_formats": ["fp16", "int8", "int4"],
       "presets": {
         "fp16":  {"weight_format": "fp16", "extra_flags": []},
@@ -87,24 +108,40 @@
       },
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past",
-      "notes": "LLM puro. Per Qwen3.5 VLM (multimodale) vedi Qwen3_5ForConditionalGeneration"
+      "notes": "LLM puro. Per Qwen3.5 VLM vedi Qwen3_5ForConditionalGeneration"
     },
-    "Qwen3_5ForConditionalGeneration": {
-      "display_name": "Qwen3.5 (VLM)",
-      "category": "vlm",
-      "official_reference": null,
-      "supported_formats": ["fp16", "int4"],
+
+    "Qwen3MoeForCausalLM": {
+      "display_name": "Qwen3 MoE",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/Qwen3-30B-A3B-int8-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
       "presets": {
-        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "fp16":  {"weight_format": "fp16", "extra_flags": []},
+        "int8":  {"weight_format": "int8", "extra_flags": []},
         "int4_balanced": {
           "weight_format": "int4",
           "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
         }
       },
       "default_preset": "int4_balanced",
-      "task": "image-text-to-text",
-      "notes": "VLM multimodale — task image-text-to-text. Richiede transformers >= 5.13.dev"
+      "task": "text-generation-with-past",
+      "notes": "MoE sparse — A3B attivi su 30B totali. INT8 consigliato per qualità"
     },
+
+    "Qwen3ForSequenceClassification": {
+      "display_name": "Qwen3 Reranker",
+      "category": "embedding",
+      "official_reference": "OpenVINO/Qwen3-Reranker-0.6B-seq-cls-fp16-ov",
+      "supported_formats": ["fp16", "int8"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int8": {"weight_format": "int8", "extra_flags": []}
+      },
+      "default_preset": "fp16",
+      "task": "text-classification"
+    },
+
     "PhiForCausalLM": {
       "display_name": "Phi-2",
       "category": "llm_chat",
@@ -121,6 +158,24 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
+
+    "MixFormerSequentialForCausalLM": {
+      "display_name": "Phi-1 / Phi-1.5 (vecchia arch)",
+      "category": "llm_chat",
+      "official_reference": null,
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": ["--trust-remote-code"]},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128", "--trust-remote-code"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Architettura MixFormer usata da Phi-1 e Phi-1.5. Usa --trust-remote-code"
+    },
+
     "Phi3ForCausalLM": {
       "display_name": "Phi-3 / Phi-3.5",
       "category": "llm_chat",
@@ -142,6 +197,7 @@
       "task": "text-generation-with-past",
       "notes": "Phi-3.5 usa stessa architettura Phi3ForCausalLM"
     },
+
     "Phi3SmallForCausalLM": {
       "display_name": "Phi-3-small",
       "category": "llm_chat",
@@ -158,10 +214,28 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
-    "GemmaForCausalLM": {
-      "display_name": "Gemma / Gemma-2",
+
+    "PhiMoEForCausalLM": {
+      "display_name": "Phi-3.5 MoE",
       "category": "llm_chat",
-      "official_reference": "OpenVINO/gemma-2-9b-it-int4-ov",
+      "official_reference": null,
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": ["--trust-remote-code"]},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128", "--trust-remote-code"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Phi-3.5 MoE 16x3.8B — richiede --trust-remote-code. Supporto sperimentale"
+    },
+
+    "GemmaForCausalLM": {
+      "display_name": "Gemma-1",
+      "category": "llm_chat",
+      "official_reference": null,
       "supported_formats": ["fp16", "int8", "int4"],
       "presets": {
         "fp16":  {"weight_format": "fp16", "extra_flags": []},
@@ -174,6 +248,7 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
+
     "Gemma2ForCausalLM": {
       "display_name": "Gemma-2",
       "category": "llm_chat",
@@ -190,6 +265,77 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
+
+    "Gemma3ForConditionalGeneration": {
+      "display_name": "Gemma-3 (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/gemma-3-4b-it-int8-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int8": {"weight_format": "int8", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "VLM multimodale. Supporta text-generation-with-past per Solo LLM"
+    },
+
+    "Gemma4ForConditionalGeneration": {
+      "display_name": "Gemma-4 (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/gemma-4-31B-it-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "VLM multimodale. Supporta text-generation-with-past per Solo LLM"
+    },
+
+    "GPTNeoXForCausalLM": {
+      "display_name": "GPT-NeoX / Pythia / Dolly",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/dolly-v2-3b-fp16-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16":  {"weight_format": "fp16", "extra_flags": []},
+        "int8":  {"weight_format": "int8", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Copre Pythia (EleutherAI), Dolly (Databricks), OpenAssistant-NeoX e derivati"
+    },
+
+    "GPTJForCausalLM": {
+      "display_name": "GPT-J",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/gpt-j-6b-fp16-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16":  {"weight_format": "fp16", "extra_flags": []},
+        "int8":  {"weight_format": "int8", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past"
+    },
+
     "StableLmForCausalLM": {
       "display_name": "StableLM / Zephyr",
       "category": "llm_chat",
@@ -206,6 +352,77 @@
       "default_preset": "int4_balanced",
       "task": "text-generation-with-past"
     },
+
+    "Starcoder2ForCausalLM": {
+      "display_name": "StarCoder2 (code LLM)",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/starcoder2-7b-int4-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16":  {"weight_format": "fp16", "extra_flags": []},
+        "int8":  {"weight_format": "int8", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Modello code-completion — meglio con wikitext2 o no calibration"
+    },
+
+    "CodeGenForCausalLM": {
+      "display_name": "CodeGen (code LLM)",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/codegen-6B-multi-int4-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16":  {"weight_format": "fp16", "extra_flags": []},
+        "int8":  {"weight_format": "int8", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past"
+    },
+
+    "FalconForCausalLM": {
+      "display_name": "Falcon",
+      "category": "llm_chat",
+      "official_reference": "OpenVINO/falcon-7b-instruct-fp16-ov",
+      "supported_formats": ["fp16", "int8", "int4"],
+      "presets": {
+        "fp16":  {"weight_format": "fp16", "extra_flags": ["--trust-remote-code"]},
+        "int8":  {"weight_format": "int8", "extra_flags": ["--trust-remote-code"]},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "64", "--trust-remote-code"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Richiede --trust-remote-code. group-size 64 per qualità su 7B/40B/180B"
+    },
+
+    "DeepseekV2ForCausalLM": {
+      "display_name": "DeepSeek-V2 / V3",
+      "category": "llm_chat",
+      "official_reference": null,
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "text-generation-with-past",
+      "notes": "Supporto sperimentale — testa prima su varianti piccole"
+    },
+
     "BertForMaskedLM": {
       "display_name": "BERT (Masked LM)",
       "category": "embedding",
@@ -219,6 +436,52 @@
       "default_preset": "int8",
       "task": "fill-mask"
     },
+
+    "BertModel": {
+      "display_name": "BERT (embedding / reranker)",
+      "category": "embedding",
+      "official_reference": "OpenVINO/bge-base-en-v1.5-fp16-ov",
+      "supported_formats": ["fp32", "fp16", "int8"],
+      "presets": {
+        "fp32": {"weight_format": "fp32", "extra_flags": []},
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int8": {"weight_format": "int8", "extra_flags": []}
+      },
+      "default_preset": "fp16",
+      "task": "feature-extraction",
+      "notes": "Usato da BGE, E5 e altri embedding/reranker senza masked head"
+    },
+
+    "XLMRobertaForSequenceClassification": {
+      "display_name": "XLM-RoBERTa (reranker / classifier)",
+      "category": "embedding",
+      "official_reference": "OpenVINO/bge-reranker-base-fp16-ov",
+      "supported_formats": ["fp32", "fp16", "int8"],
+      "presets": {
+        "fp32": {"weight_format": "fp32", "extra_flags": []},
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int8": {"weight_format": "int8", "extra_flags": []}
+      },
+      "default_preset": "fp16",
+      "task": "text-classification",
+      "notes": "Usato da BGE-reranker e modelli di classificazione multilingue"
+    },
+
+    "T5ForConditionalGeneration": {
+      "display_name": "T5 / Flan-T5",
+      "category": "llm_chat",
+      "official_reference": null,
+      "supported_formats": ["fp32", "fp16", "int8"],
+      "presets": {
+        "fp32": {"weight_format": "fp32", "extra_flags": []},
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int8": {"weight_format": "int8", "extra_flags": []}
+      },
+      "default_preset": "int8",
+      "task": "text2text-generation",
+      "notes": "Encoder-decoder. INT4 non supportato ufficialmente — usa int8"
+    },
+
     "WhisperForConditionalGeneration": {
       "display_name": "Whisper (STT)",
       "category": "stt",
@@ -235,8 +498,9 @@
       "task": "automatic-speech-recognition",
       "notes": "int8 con smooth-quant è il preset ufficiale OpenVINO per Whisper"
     },
+
     "LlavaForConditionalGeneration": {
-      "display_name": "LLaVA (VLM)",
+      "display_name": "LLaVA 1.5 (VLM)",
       "category": "vlm",
       "official_reference": "OpenVINO/llava-1.5-7b-hf-int4-ov",
       "supported_formats": ["fp16", "int4"],
@@ -250,8 +514,60 @@
       "default_preset": "int4_balanced",
       "task": "image-text-to-text"
     },
+
+    "LlavaNextForConditionalGeneration": {
+      "display_name": "LLaVA-NeXT / LLaVA-1.6 (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/llava-v1.6-mistral-7b-hf-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "LLaVA 1.6 con dynamic tile — architettura diversa da LLaVA 1.5"
+    },
+
+    "InternVLChatModel": {
+      "display_name": "InternVL2 / InternVL2.5 (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/InternVL2-1B-fp16-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": ["--trust-remote-code"]},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128", "--trust-remote-code"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "Richiede --trust-remote-code. Supporta 1B, 2B, 4B, 8B, 26B, 40B"
+    },
+
+    "Phi3VForCausalLM": {
+      "display_name": "Phi-3.5 Vision (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/Phi-3.5-vision-instruct-fp16-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": ["--trust-remote-code"]},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128", "--trust-remote-code"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "Phi-3.5-vision — richiede --trust-remote-code"
+    },
+
     "Qwen2VLForConditionalGeneration": {
-      "display_name": "Qwen2-VL / Qwen2.5-VL",
+      "display_name": "Qwen2-VL / Qwen2.5-VL (VLM)",
       "category": "vlm",
       "official_reference": "OpenVINO/Qwen2-VL-7B-Instruct-int4-ov",
       "supported_formats": ["fp16", "int4"],
@@ -265,9 +581,77 @@
       "default_preset": "int4_balanced",
       "task": "image-text-to-text"
     },
+
+    "Qwen2_5_VLForConditionalGeneration": {
+      "display_name": "Qwen2.5-VL (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/Qwen2.5-VL-7B-Instruct-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "Qwen2.5-VL ha architettura distinta da Qwen2VL — class name diverso"
+    },
+
+    "Qwen3VLForConditionalGeneration": {
+      "display_name": "Qwen3-VL (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/Qwen3-VL-8B-Instruct-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text"
+    },
+
+    "Qwen3_5ForConditionalGeneration": {
+      "display_name": "Qwen3.5 (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/Qwen3.5-4B-fp16-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "VLM multimodale. Richiede transformers >= 5.13.dev"
+    },
+
+    "Qwen3_5MoeForConditionalGeneration": {
+      "display_name": "Qwen3.5 MoE (VLM)",
+      "category": "vlm",
+      "official_reference": "OpenVINO/Qwen3.6-35B-A3B-int4-ov",
+      "supported_formats": ["fp16", "int4"],
+      "presets": {
+        "fp16": {"weight_format": "fp16", "extra_flags": []},
+        "int4_balanced": {
+          "weight_format": "int4",
+          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
+        }
+      },
+      "default_preset": "int4_balanced",
+      "task": "image-text-to-text",
+      "notes": "MoE sparse multimodale. Richiede transformers >= 5.13.dev"
+    },
+
     "MiniCPMForCausalLM": {
-      "display_name": "MiniCPM",
-      "category": "llm_chat",
+      "display_name": "MiniCPM / MiniCPM-o",
+      "category": "vlm",
       "official_reference": "OpenVINO/MiniCPM-o-2_6-int4-ov",
       "supported_formats": ["fp16", "int4"],
       "presets": {
@@ -279,29 +663,14 @@
       },
       "default_preset": "int4_balanced",
       "task": "image-text-to-text"
-    },
-    "DeepseekV2ForCausalLM": {
-      "display_name": "DeepSeek-V2 / V3",
-      "category": "llm_chat",
-      "official_reference": null,
-      "supported_formats": ["fp16", "int4"],
-      "presets": {
-        "fp16": {"weight_format": "fp16", "extra_flags": []},
-        "int4_balanced": {
-          "weight_format": "int4",
-          "extra_flags": ["--ratio", "1.0", "--group-size", "128"]
-        }
-      },
-      "default_preset": "int4_balanced",
-      "task": "text-generation-with-past",
-      "notes": "Nessun modello ufficiale OpenVINO — conversione a rischio, testa su modelli piccoli prima"
     }
   },
+
   "category_labels": {
-    "llm_chat": "LLM Chat",
+    "llm_chat":  "LLM Chat",
     "embedding": "Embedding",
-    "stt": "Speech-to-Text",
-    "vlm": "Vision-Language",
+    "stt":       "Speech-to-Text",
+    "vlm":       "Vision-Language",
     "diffusion": "Image Generation"
   }
 }
