@@ -1,117 +1,213 @@
-# OVForge — OpenVINO Model Manager
+<div align="center">
 
-GUI desktop (PyQt6) per navigare, scaricare e convertire modelli LLM per OpenVINO/Optimum-Intel.
+# ⬡ OVForge
 
-## Struttura
+**OpenVINO Model Manager — desktop GUI for Intel Arc**
 
-```
-ovforge/
-├── main.py                     # Entrypoint
-├── run.sh                      # Launcher (auto-discovery Python + Wayland/X11)
-├── requirements.txt
-├── profiles.json               # Profili architettura → flag optimum-cli
-├── data/
-│   ├── cache.db                # SQLite: catalogo modelli + settings + size cache
-│   └── ovforge.log             # Log rotante (5MB × 3)
-├── hf_client.py                # HF API + cache SQLite
-├── profile_resolver.py         # Lookup architettura → profilo conversione
-├── conversion_engine.py        # subprocess optimum-cli + download file-per-file
-├── cache_manager.py            # Scanner cartelle locali: stato IR/RAW + integrità
-├── cache_panel.py              # Dialog gestione cache locale
-├── conversion_log_dialog.py    # Dialog log completo conversione (non modale)
-├── main_window.py              # Finestra principale
-├── filter_panel.py             # Sidebar filtri (sinistra)
-├── catalog_panel.py            # Tabella modelli con ctx menu + doppio click
-├── detail_panel.py             # Info + azioni (destra)
-├── job_panel.py                # Coda job con progress bar (basso)
-├── flag_panel.py               # Chip flag opzionali optimum-cli
-├── readme_viewer.py            # Model card HF (WebEngine o QTextBrowser fallback)
-├── inference_tester.py         # Test sintetico tok/s post-conversione
-└── settings_dialog.py          # Token HF, path env, cartella output
-```
+Browse, download and convert LLMs and VLMs for OpenVINO / Optimum-Intel,
+without touching the terminal.
+
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![PyQt6](https://img.shields.io/badge/UI-PyQt6-41CD52?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
+[![OpenVINO](https://img.shields.io/badge/Intel-OpenVINO-0068B5?logo=intel&logoColor=white)](https://github.com/openvinotoolkit/openvino)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
+</div>
+
+---
+
+## Why OVForge?
+
+Intel ships powerful conversion tools (`optimum-cli`, `openvino`) but no GUI to use them.
+OVForge fills that gap: it wraps the entire workflow — catalog browsing, model download,
+conversion with quality presets, and output management — into a single desktop application.
+
+**Target user:** anyone running LLMs on Intel Arc GPUs who wants a usable interface
+instead of long CLI commands.
+
+---
+
+## Requirements
+
+| | |
+|---|---|
+| **OS** | Ubuntu 22.04+ (tested), any Linux with X11 or Wayland |
+| **Python** | 3.10 or newer |
+| **GPU** | Intel Arc (A-series or B-series) with current drivers |
+| **Stack** | `optimum-intel[openvino]` + `nncf` in the Python environment |
+
+> **Note:** OpenVINO driver and GPU setup are prerequisites that OVForge cannot install.
+> If you can already run `optimum-cli export openvino ...` in your terminal, you are ready.
+
+---
 
 ## Setup
 
-### Opzione A — virtualenv dedicato (raccomandato)
+### Option A — fresh virtualenv (recommended)
 
 ```bash
-# Crea env nella cartella del progetto
+git clone https://github.com/YOUR_USERNAME/ovforge.git
+cd ovforge
+
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Dipendenze UI
 pip install PyQt6 PyQt6-WebEngine huggingface_hub markdown
-
-# Stack conversione OpenVINO
 pip install "optimum-intel[openvino]" nncf
 
-# Avvia
 ./run.sh
 ```
 
-`run.sh` rileva automaticamente `.venv/bin/python3` nella stessa cartella.
+### Option B — existing environment
 
-### Opzione B — env esterno già attivato
+If you already have an OpenVINO environment:
 
 ```bash
-# Attiva il tuo env (es. conda, virtualenv)
-source /path/to/env/bin/activate
-
-# Avvia (usa il python3 attivo nel PATH)
+source /path/to/your/openvino_env/bin/activate
 ./run.sh
-# oppure direttamente:
-python3 main.py
 ```
 
-### Configurazione path manuale (opzionale)
+`run.sh` auto-discovers the Python interpreter in this order:
+1. `.venv/` in the project folder
+2. `venv/` in the project folder
+3. `$OVFORGE_PYTHON` environment variable (explicit override)
+4. `../openvino_env/` relative to the project (default OVForge layout)
+5. `python3` in `$PATH`
 
-Se `optimum-cli` non viene trovato in automatico, vai in **⚙ Impostazioni**
-e specifica il path manualmente. Il bottone "Verifica configurazione" esegue
-`optimum-cli --version` e mostra la versione di OpenVINO installata.
+### HuggingFace token
 
-## Funzionalità
+Open **⚙ Settings** and paste your HF token to:
+- Access gated models (Llama, Gemma, etc.)
+- Increase API rate limits during catalog refresh
 
-### Catalogo modelli
-- **IR OpenVINO** (org `OpenVINO/` su HF): già convertiti, download diretto con resume
-- **Raw HuggingFace**: qualsiasi modello, con rilevamento architettura e profilo conversione
+---
 
-### Download con resume
-I modelli IR vengono scaricati file per file con progress reale in byte.
-Se il download viene interrotto, alla ripartenza i file già presenti
-con dimensione corretta vengono saltati automaticamente.
+## Features
 
-### Cache locale
-Il pannello **📁 Cache Locale** scansiona una cartella e classifica i modelli trovati:
-- **IR completo** → pronto per test inferenza
-- **IR parziale** → file mancanti, resume disponibile
-- **RAW completo** → conversione da locale (no re-download)
-- **RAW parziale** → download interrotto, resume disponibile
+### Model catalog
+- **IR OpenVINO** — models already converted by Intel and the community (`OpenVINO/` org on HF).
+  Direct download with per-file byte progress and automatic resume.
+- **Raw HuggingFace** — any model on HF. OVForge detects the architecture,
+  matches it to a conversion profile, and builds the `optimum-cli` command for you.
 
-### Conversione
-- Preset qualità: FP16, INT8, INT4 Bilanciato, INT4 Quality (AWQ)
-- Flag opzionali via chip interattivi (ratio, group-size, AWQ, dataset…)
-- Log completo in dialog dedicato, riaperto dal bottone 📋 nel job panel
-- VLM: opzione "Solo LLM" per escludere il vision encoder (-60% dimensione)
+### Conversion presets
 
-### Output auto-organizzato
-L'utente sceglie una **cartella base** — le sottocartelle vengono create automaticamente:
-- Download IR: `{base}/{model_name}/`
-- Conversione: `{base}/{model_name}-{format}-ov/`
+| Preset | Weight format | Notes |
+|---|---|---|
+| FP16 | fp16 | Full quality, largest file |
+| INT8 | int8 | Good quality, ~2× smaller |
+| INT4 Balanced | int4 | **Default** — best quality/size ratio |
+| INT4 Quality | int4 + AWQ | Slowest, best accuracy (requires calibration dataset) |
 
-### Filtri catalogo
-- Fonte: IR convertito / Raw da convertire
-- Categoria: LLM Chat, Embedding, STT, VLM, Diffusion
-- Formato: FP32, FP16, INT8, INT4, ONNX, SafeTensors
-- Fascia parametri: 0–4B | 5–9B | 10–14B | 15–36B
-- Dimensione file (GB): slider range
-- Doppio click sulla riga → apre Model Card
-- Tasto destro → menu contestuale (Model Card, apri su HF, copia ID, scarica/converti)
+Advanced flags (ratio, group-size, dataset, sensitivity metric…) are available
+as toggleable chips — no manual CLI editing needed.
 
-## Note tecniche
+### VLM support
+For vision-language models, an optional **"Text only"** mode exports just the language model
+(~60% smaller output, suitable for text inference on Arc without the vision overhead).
 
-- **Auto-discovery** `optimum-cli`: cerca prima in `bin/` accanto a `sys.executable`,
-  poi nel PATH di sistema, poi usa il path manuale da Settings se configurato
-- **Size resolution**: lazy al click sul modello, cachata in SQLite
-- **Catalogo OpenVINO**: refresh ogni 6h, forzabile dal pulsante ↻
-- **Database**: SQLite WAL mode in `data/cache.db` — safe per accessi concorrenti
-- **Log**: `data/ovforge.log` rotante 5MB × 3 backup
+### Local cache manager
+The **📁 Local Cache** panel scans your output folder and classifies every model found:
+
+| State | Meaning |
+|---|---|
+| ✅ IR Complete | Ready for inference |
+| ⚠ IR Partial | Export interrupted — resume available |
+| 📦 RAW Complete | Downloaded, ready to convert locally |
+| 🔄 RAW Partial | Download interrupted — resume available |
+
+### Output layout
+OVForge organizes output automatically under a base folder you choose in Settings:
+```
+{base}/
+├── ModelName/                    ← direct IR download
+└── ModelName-int4-ov/            ← conversion output
+```
+
+### Filters
+Format · Category (LLM, VLM, Embedding, STT, Diffusion) · Parameter range · File size · Free text search
+
+---
+
+## Architecture coverage
+
+OVForge ships with conversion profiles for 38+ model families including:
+LLaMA · Qwen · Phi · Mistral · Gemma · Falcon · MPT · BLOOM · OPT · GPT-2 · GPT-NeoX ·
+Baichuan · ChatGLM · Yi · DeepSeek · InternLM · Qwen-VL · LLaVA · InternVL · and more.
+
+Unknown architectures fall back to a generic LLM profile. If a model converts
+successfully with the fallback, it works.
+
+---
+
+## Known limitations
+
+- **Conversion is not resumable.** If interrupted, the output folder is cleaned up
+  and the process must restart from scratch.
+- **One conversion at a time.** Arc VRAM is fully utilized during export —
+  launching a second conversion is not prevented but will likely OOM.
+- **Qwen3.5** (hybrid attention/delta-net architecture) requires `transformers >= 5.13.dev`
+  and a patched `optimum-intel`. Upstream fix pending.
+- **BNB-quantized models** (suffix `-bnb-4bit`) cannot be converted — `optimum-cli`
+  requires unquantized source weights.
+
+---
+
+## Compatibility notes
+
+OVForge wraps `optimum-cli` — conversion compatibility depends on the installed
+`optimum-intel` and `transformers` versions, not on OVForge itself.
+
+Tested and working:
+- `optimum-intel >= 2.0.0` + `transformers >= 4.40`
+- Architectures: LLaMA-3, Qwen2.5, Phi-3, Mistral, Gemma, and most mainstream families
+
+If a conversion fails with an `ImportError` or `AttributeError` in `model_patcher.py`,
+the issue is almost always a version mismatch between `optimum-intel` and `transformers`.
+Try: `pip install --upgrade optimum-intel transformers`
+
+---
+
+## Project structure
+
+```
+ovforge/
+├── main.py                     # Entry point
+├── run.sh                      # Launcher with env auto-discovery
+├── profiles.json               # Architecture → optimum-cli flags mapping
+├── data/
+│   ├── cache.db                # SQLite: model catalog + settings + size cache
+│   └── ovforge.log             # Rotating log (5 MB × 3)
+├── hf_client.py                # HF Hub API + SQLite catalog cache
+├── profile_resolver.py         # Architecture → conversion profile lookup
+├── conversion_engine.py        # optimum-cli subprocess wrapper + HF downloader
+├── cache_manager.py            # Local folder scanner: IR/RAW state + integrity
+├── assets/
+│   ├── ovforge.svg             # Application icon (source)
+│   ├── ovforge_256.png         # Application icon 256×256
+│   └── ovforge.desktop         # Linux .desktop entry
+└── tests/
+    └── test_core.py            # 55 unit tests (pytest)
+```
+
+---
+
+## Contributing
+
+Issues and PRs are welcome. Before submitting a conversion bug, please include:
+- The model `repo_id`
+- The preset used
+- The full error from the conversion log dialog (📋 button)
+- Output of `optimum-cli --version` and `python -c "import transformers; print(transformers.__version__)"`
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+---
+
+<div align="center">
+<sub>Built for Intel Arc · Not affiliated with Intel or HuggingFace</sub>
+</div>

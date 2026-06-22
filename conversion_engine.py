@@ -461,6 +461,11 @@ def run_download(
     downloaded_bytes = 0
     n = len(file_infos)
 
+    # verifica una volta sola se hf_hub_download supporta local_dir_use_symlinks
+    import inspect as _inspect
+    _hf_dl_params = _inspect.signature(hf_hub_download).parameters
+    _no_symlinks = {"local_dir_use_symlinks": False} if "local_dir_use_symlinks" in _hf_dl_params else {}
+
     log.info(f"Download {repo_id}: {n} file, {total_bytes/(1024**3):.2f} GB totali")
 
     # ── 2. Scarica file per file con resume ───────────────────────────────────
@@ -491,7 +496,7 @@ def run_download(
                 filename  = filename,
                 token     = hf_token or None,
                 local_dir = str(output_dir),
-                # force_download=False: usa ETag per resume automatico
+                **_no_symlinks,   # file reali, non symlink — elimina = libera spazio
             )
         except Exception as e:
             log.warning(f"  download fallito {filename}: {e}")
