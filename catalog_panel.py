@@ -57,19 +57,22 @@ class CatalogModel(QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self._entries: list[ModelEntry] = []
+        self._sort_col: int = 6          # default: likes
+        self._sort_asc: bool = False     # default: discendente
 
     def load(self, entries: list[ModelEntry]):
         self.beginResetModel()
-        self._entries = entries
+        self._entries = list(entries)
         self.endResetModel()
+        # riapplica sort corrente dopo ogni load
+        self._do_sort()
 
     def update_size(self, repo_id: str, gb: float):
         for i, e in enumerate(self._entries):
             if e.repo_id == repo_id:
                 e.size_gb = gb
-                idx_l = self.index(i, 5)
-                idx_r = self.index(i, 5)
-                self.dataChanged.emit(idx_l, idx_r)
+                idx = self.index(i, 5)
+                self.dataChanged.emit(idx, idx)
                 break
 
     def rowCount(self, parent=QModelIndex()):    return len(self._entries)
@@ -79,6 +82,65 @@ class CatalogModel(QAbstractTableModel):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
             return COLS[section][0]
         return None
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder):
+        """Chiamato dalla QTableView al click sull'header."""
+        self._sort_col = column
+        self._sort_asc = (order == Qt.SortOrder.AscendingOrder)
+        self.layoutAboutToBeChanged.emit()
+        self._do_sort()
+        self.layoutChanged.emit()
+
+    def _sort_key(self, e: ModelEntry, col: int):
+        """
+        Chiave di sort per colonna. I valori sentinella (-1.0) vanno sempre
+        in fondo, indipendentemente dalla direzione di sort.
+        Ritorna (is_sentinel, sort_value) — il sort primario su is_sentinel
+        garantisce che i sentinel finiscano sempre ultimi.
+        """
+        attr = COLS[col][1]
+        if attr == "model_name":
+            return (0, e.repo_id.lower())
+        if attr == "is_converted":
+            return (0, 0 if e.is_converted else 1)
+        if attr == "category":
+            return (0, e.category)
+        if attr == "quant_format":
+            return (0, e.quant_format)
+        if attr == "param_billions":
+            v = e.param_billions
+            return (1, 0.0) if v < 0 else (0, v)
+        if attr == "size_gb":
+            v = e.size_gb
+            return (1, 0.0) if v < 0 else (0, v)
+        if attr == "likes":
+            return (0, e.likes)
+        if attr == "downloads":
+            return (0, e.downloads)
+        return (0, str(getattr(e, attr, "")))
+
+    def _do_sort(self):
+        """Esegue il sort in-place sugli entries."""
+        col = self._sort_col
+        asc = self._sort_asc
+        # i sentinel (is_sentinel=1) vanno sempre in fondo:
+        # in ASC:  sort normale su (sentinel, val)
+        # in DESC: invertiamo solo il val, non il sentinel
+        self._entries.sort(
+            key=lambda e: (self._sort_key(e, col)[0],
+                           self._sort_key(e, col)[1] if asc
+                           else self._negate(self._sort_key(e, col)[1])),
+        )
+
+    @staticmethod
+    def _negate(v):
+        """Inverte il valore per il sort discendente senza toccare i sentinel."""
+        if isinstance(v, (int, float)):
+            return -v
+        if isinstance(v, str):
+            # inverti stringa: usa il complemento dei codepoint
+            return tuple(-ord(c) for c in v)
+        return v
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
@@ -262,7 +324,10 @@ class CatalogPanel(QWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         hh.setStretchLastSection(False)
         hh.setSortIndicatorShown(True)
-        self._table.setSortingEnabled(False)
+        # sort abilitato: delega a CatalogModel.sort() che gestisce i sentinel
+        self._table.setSortingEnabled(True)
+        # indicatore iniziale: likes discendente (colonna 6)
+        hh.setSortIndicator(6, Qt.SortOrder.DescendingOrder)
 
         # larghezze colonne iniziali
         for i, (_, _, w) in enumerate(COLS):
