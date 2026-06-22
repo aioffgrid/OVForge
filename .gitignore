@@ -42,3 +42,6 @@ outputs/
 .pytest_cache/
 htmlcov/
 .coverage
+
+# Sessione Claude — uso interno, non versionare
+Session.md
