@@ -318,6 +318,54 @@ def _run_subprocess(cmd: list, job: ConversionJob,
             except: pass
 
 
+# ── Helper: cleanup output parziale ──────────────────────────────────────────
+def _cleanup_partial_output(output_dir: Path) -> tuple[bool, int]:
+    """
+    Rimuove output_dir se contiene solo file parziali (0-byte o .xml senza .bin).
+    Ritorna (rimosso: bool, n_file: int).
+    Se la dir non esiste o contiene file integri, non tocca nulla.
+    """
+    if not output_dir.exists():
+        return False, 0
+
+    all_files = list(output_dir.rglob("*"))
+    data_files = [f for f in all_files if f.is_file()]
+
+    if not data_files:
+        # dir vuota: rimuovi
+        try:
+            shutil.rmtree(output_dir)
+            return True, 0
+        except Exception as e:
+            log.warning(f"cleanup: impossibile rimuovere dir vuota {output_dir}: {e}")
+            return False, 0
+
+    # xml con bin accoppiato → file integri
+    xml_stems = {f.stem for f in data_files if f.suffix == ".xml" and f.stat().st_size > 0}
+    bin_stems = {f.stem for f in data_files if f.suffix == ".bin" and f.stat().st_size > 0}
+    paired_xml = xml_stems & bin_stems
+
+    non_xml_intact = any(
+        f.stat().st_size > 0 for f in data_files
+        if f.suffix not in (".xml", ".bin")
+    )
+
+    if paired_xml or non_xml_intact:
+        # output parzialmente integro: non rimuovere automaticamente
+        log.info(f"cleanup: skip {output_dir} — contiene file integri")
+        return False, 0
+
+    # solo file parziali → rimuovi tutta la dir
+    n = len(data_files)
+    try:
+        shutil.rmtree(output_dir)
+        log.info(f"cleanup: rimossa {output_dir} ({n} file parziali)")
+        return True, n
+    except Exception as e:
+        log.warning(f"cleanup: errore su {output_dir}: {e}")
+        return False, 0
+
+
 # ── Helper: estrai valori dagli args CLI ──────────────────────────────────────
 def _get_arg_value(args: list, flag: str) -> Optional[str]:
     try:

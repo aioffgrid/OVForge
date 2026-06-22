@@ -18,9 +18,10 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 
 from conversion_engine import (
     ConversionJob, ConversionProgress,
-    run_conversion, run_download
+    run_conversion, run_download, _cleanup_partial_output
 )
 from conversion_log_dialog import ConversionLogDialog
+from conversion_failure_dialog import ConversionFailureDialog
 
 
 # ── Worker threads ─────────────────────────────────────────────────────────────
@@ -196,11 +197,14 @@ class JobRow(QWidget):
 
 # ── Job Panel container ───────────────────────────────────────────────────────
 class JobPanel(QWidget):
-    test_requested = pyqtSignal(str, str)   # output_dir, repo_id → main_window apre il dialog
+    test_requested           = pyqtSignal(str, str)   # output_dir, repo_id → main_window apre il dialog
+    conversion_active_changed = pyqtSignal(bool)       # True=conversione attiva, False=libero
 
     def __init__(self):
         super().__init__()
-        self._workers: dict = {}   # job_id → (worker, row) | (worker, row, log_dlg)
+        # conversioni: job_id → (worker, row, log_dlg, job)
+        # download:    job_id → (worker, row)
+        self._workers: dict = {}
 
         self.setMaximumHeight(200)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -276,9 +280,10 @@ class JobPanel(QWidget):
         log_dlg.cancel_requested.connect(lambda jid=job.job_id: self._cancel_job(jid))
         row.test_request.connect(self._on_test_request)
 
-        self._workers[job.job_id] = (worker, row, log_dlg)
+        self._workers[job.job_id] = (worker, row, log_dlg, job)   # 4-tuple: include job per retry
         worker.start()
         self._update_header()
+        self.conversion_active_changed.emit(True)
 
         # apri il dialog automaticamente
         log_dlg.show_and_raise()
@@ -318,6 +323,83 @@ class JobPanel(QWidget):
 
     def _on_job_done(self, job_id: str, ok: bool):
         self._update_header()
+
+        if ok:
+            # conversione riuscita → sblocca controlli
+            self.conversion_active_changed.emit(False)
+            return
+
+        # fallita: è un job di conversione (4-tuple) o download (2-tuple)?
+        entry = self._workers.get(job_id)
+        if not entry or len(entry) < 4:
+            # download fallito — nessun dialog speciale
+            self.conversion_active_changed.emit(False)
+            return
+
+        _, row, log_dlg, job = entry
+
+        # trova percentuale raggiunta dall'ultimo stato del log dialog
+        reached_pct = log_dlg._last_pct
+
+        model_name = job.repo_id.split("||")[0].split("/")[-1]
+        dlg = ConversionFailureDialog(
+            model_name  = model_name,
+            reached_pct = reached_pct,
+            parent      = None,   # non modale rispetto alla finestra principale — è già setModal(True)
+        )
+
+        def _do_retry():
+            # cleanup output parziale
+            removed, n = _cleanup_partial_output(job.output_dir)
+            if removed:
+                log_dlg._append_log(
+                    f"⚠ Output parziale rimosso: {job.output_dir} ({n} file)",
+                    "error"
+                )
+            # ricrea il worker con lo stesso job e rewira tutti i signal
+            new_worker = ConversionWorker(job)
+
+            def _on_progress(p: ConversionProgress, r=row, d=log_dlg):
+                r.update_progress(p.percent, p.phase, p.message)
+                d.on_progress(p)
+
+            new_worker.progress_update.connect(_on_progress)
+            new_worker.finished.connect(log_dlg.on_finished)
+            new_worker.finished.connect(
+                lambda ok2, jid=job_id: self._on_job_done(jid, ok2)
+            )
+            # aggiorna entry con nuovo worker, mantieni log_dlg e job
+            self._workers[job_id] = (new_worker, row, log_dlg, job)
+            # reset visivo della row e del log dialog
+            row.update_progress(0, "loading", "Nuovo tentativo…")
+            row._finished = False
+            row._btn_action.setToolTip("Annulla")
+            row._btn_test.setVisible(False)
+            log_dlg._finished = False
+            log_dlg._elapsed_timer.start()
+            log_dlg._start_time = __import__("time").monotonic()
+            log_dlg._btn_cancel.setVisible(True)
+            log_dlg._btn_cancel.setEnabled(True)
+            log_dlg._btn_cancel.setText("■  Annulla")
+            log_dlg._lbl_status.setText("In corso…")
+            log_dlg._lbl_status.setStyleSheet("color: #444; font-size: 10px;")
+            log_dlg._append_log("─── Nuovo tentativo ───", "")
+            log_dlg.show_and_raise()
+            new_worker.start()
+            self._update_header()
+
+        def _do_cancel():
+            removed, n = _cleanup_partial_output(job.output_dir)
+            if removed:
+                log_dlg._append_log(
+                    f"⚠ Output parziale rimosso: {job.output_dir} ({n} file)",
+                    "error"
+                )
+            self.conversion_active_changed.emit(False)
+
+        dlg.retry_requested.connect(_do_retry)
+        dlg.cancel_requested.connect(_do_cancel)
+        dlg.exec()   # bloccante — modale
 
     def _on_test_request(self, output_dir: str, repo_id: str):
         self.test_requested.emit(output_dir, repo_id)

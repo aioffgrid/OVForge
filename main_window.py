@@ -322,6 +322,9 @@ class MainWindow(QMainWindow):
         self._detail_panel.conversion_requested.connect(self._on_conversion_requested)
         self._detail_panel.size_resolve_requested.connect(self._on_resolve_size)
         self._job_panel.test_requested.connect(self._on_test_requested)
+        self._job_panel.conversion_active_changed.connect(
+            self._detail_panel.set_conversion_active
+        )
 
         # propaga token HF e cartella base al detail panel subito
         self._detail_panel.set_hf_token(self._client.get_hf_token())
@@ -341,6 +344,7 @@ class MainWindow(QMainWindow):
         dlg.setMinimumDuration(0)
         dlg.show()
 
+        self._btn_refresh.setEnabled(False)
         self._refresh_worker = CatalogRefreshWorker(self._client, force=force)
 
         def on_progress(cur, tot, rid):
@@ -353,6 +357,7 @@ class MainWindow(QMainWindow):
 
         def on_finished(count):
             dlg.close()
+            self._btn_refresh.setEnabled(True)
             self._apply_filters()
             self._update_status_bar()
             if count > 0:
@@ -360,6 +365,7 @@ class MainWindow(QMainWindow):
 
         def on_error(msg):
             dlg.close()
+            self._btn_refresh.setEnabled(True)
             QMessageBox.warning(self, "Errore refresh", msg)
 
         self._refresh_worker.progress.connect(on_progress)

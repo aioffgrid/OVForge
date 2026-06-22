@@ -307,7 +307,17 @@ class DetailPanel(QWidget):
 
     # ── Sezione conversione (modelli raw) ─────────────────────────────────────
     def _build_conversion_section(self, e: ModelEntry, p: ConversionProfile):
+        # banner "conversione in corso" — visibile solo durante job attivo
+        self._conversion_banner = QLabel("⟳  Conversione in corso — controlli disabilitati")
+        self._conversion_banner.setStyleSheet(
+            "color: #FF9800; font-size: 10px; background: #1A0E00; "
+            "border: 1px solid #FF980033; padding: 5px 10px;"
+        )
+        self._conversion_banner.setVisible(False)
+        self._vl.addWidget(self._conversion_banner)
+
         grp = QGroupBox("CONVERSIONE OPENVINO")
+        self._conversion_group = grp   # riferimento per set_conversion_active()
         vl  = QVBoxLayout(grp)
 
         # toggle "Solo LLM" — solo per VLM
@@ -451,6 +461,20 @@ class DetailPanel(QWidget):
     def set_hf_token(self, token: str):
         """Chiamato da MainWindow dopo init o cambio token in settings."""
         self._current_hf_token = token
+
+    def set_conversion_active(self, active: bool):
+        """
+        Disabilita/abilita i controlli di conversione.
+        Chiamato da main_window in risposta a JobPanel.conversion_active_changed.
+        Non tocca i controlli di download né il browse catalogo.
+        """
+        if not hasattr(self, "_conversion_group"):
+            return
+        self._conversion_group.setEnabled(not active)
+        if active:
+            self._conversion_banner.setVisible(True)
+        else:
+            self._conversion_banner.setVisible(False)
 
     def _open_inference_test(self):
         if not self._current_entry:
